@@ -132,3 +132,78 @@ create_table() {
     echo "Table '$table_name' created successfully."
     return 0
 }
+
+list_tables() {
+    local db_path="${1:-${CURRENT_DB_PATH:-}}"
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        echo "Error: valid database path is required."
+        return 1
+    fi
+
+    local -a tables=()
+    local f base
+    shopt -s nullglob
+    for f in "$db_path"/*.meta "$db_path"/*.data; do
+        base="${f##*/}"
+        base="${base%.meta}"
+        base="${base%.data}"
+        local seen=0
+        for t in "${tables[@]:-}"; do
+            [[ "$t" == "$base" ]] && seen=1 && break
+        done
+        [[ "$seen" -eq 0 ]] && tables+=("$base")
+    done
+    shopt -u nullglob
+
+    if [ "${#tables[@]}" -eq 0 ]; then
+        echo "No tables found."
+        return 0
+    fi
+
+    echo "Tables:"
+    local t
+    for t in "${tables[@]}"; do
+        echo "  - $t"
+    done
+    return 0
+}
+
+drop_table() {
+    local db_path="${1:-${CURRENT_DB_PATH:-}}"
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        echo "Error: valid database path is required."
+        return 1
+    fi
+
+    local table_name=""
+    while true; do
+        IFS= read -r -p "Table name to drop: " table_name || { echo; echo "Cancelled."; return 1; }
+        table_name="${table_name#"${table_name%%[![:space:]]*}"}"
+        table_name="${table_name%"${table_name##*[![:space:]]}"}"
+
+        if [[ -z "$table_name" ]]; then
+            echo "Error: table name cannot be empty."
+            continue
+        fi
+
+        if [[ ! -e "$db_path/$table_name.meta" && ! -e "$db_path/$table_name.data" ]]; then
+            echo "Error: table '$table_name' does not exist."
+            continue
+        fi
+        break
+    done
+
+    local confirm=""
+    IFS= read -r -p "Are you sure you want to drop '$table_name'? (y/N): " confirm || { echo; echo "Cancelled."; return 1; }
+    case "${confirm,,}" in
+        y|yes)
+            rm -f "$db_path/$table_name.meta" "$db_path/$table_name.data"
+            echo "Table '$table_name' dropped successfully."
+            return 0
+            ;;
+        *)
+            echo "Cancelled."
+            return 1
+            ;;
+    esac
+}
