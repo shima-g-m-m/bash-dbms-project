@@ -1,17 +1,26 @@
 #!/bin/bash
 
 create_database() {
-    IFS= read -r -p "Enter database name: " db_name
+    local db_name
 
+    while true; do
+        IFS= read -r -p "Enter database name: " db_name || {
+            echo
+            echo "Database creation cancelled."
+            return 1
+        }
 
-    if ! valid_name "$db_name"; then
-        return
-    fi
+        if ! valid_name "$db_name"; then
+            continue
+        fi
 
-    if [[ -d "$DB_ROOT/$db_name" ]]; then
-        echo "Error: database '$db_name' already exists."
-        return
-    fi
+        if [[ -d "$DB_ROOT/$db_name" ]]; then
+            echo "Error: database '$db_name' already exists."
+            continue
+        fi
+
+        break
+    done
 
     mkdir "$DB_ROOT/$db_name"
     echo "Database '$db_name' created."
