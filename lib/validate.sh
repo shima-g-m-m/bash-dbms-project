@@ -54,3 +54,71 @@ validate_int() {
   fi
   return 0
 }
+
+validate_boolean() {
+  local val="$1"
+  if [ -z "$val" ]; then
+    echo "Error: boolean value cannot be empty."
+    return 1
+  fi
+  case "$val" in
+    0|1|true|false)
+      return 0
+      ;;
+    *)
+      echo "Error: boolean must be 0, 1, true, or false."
+      return 1
+      ;;
+  esac
+}
+
+validate_varchar() {
+  local val="$1" max_len="$2"
+  if [ -z "$max_len" ] || [[ ! "$max_len" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: varchar max length must be a positive integer."
+    return 1
+  fi
+  if [ "${#val}" -gt "$max_len" ]; then
+    echo "Error: varchar length exceeds maximum ($max_len)."
+    return 1
+  fi
+  if [[ "$val" == *$'\t'* || "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+    echo "Error: varchar cannot contain tabs or line breaks."
+    return 1
+  fi
+  return 0
+}
+
+validate_decimal() {
+  local val="$1" precision="$2" scale="$3"
+  if [ -z "$val" ]; then
+    echo "Error: decimal value cannot be empty."
+    return 1
+  fi
+  if [[ ! "$val" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?$ ]]; then
+    echo "Error: invalid decimal format."
+    return 1
+  fi
+  if [ -n "$precision" ] || [ -n "$scale" ]; then
+    if [[ ! "$precision" =~ ^[1-9][0-9]*$ ]] || [[ ! "$scale" =~ ^[0-9]+$ ]] || [ "$scale" -gt "$precision" ]; then
+      echo "Error: invalid decimal precision or scale."
+      return 1
+    fi
+    local unsigned="${val#-}"
+    local int_part="${unsigned%%.*}"
+    local frac_part=""
+    if [[ "$unsigned" == *.* ]]; then
+      frac_part="${unsigned#*.}"
+    fi
+    if [ "${#frac_part}" -gt "$scale" ]; then
+      echo "Error: decimal scale exceeds maximum ($scale)."
+      return 1
+    fi
+    local total_digits=$(( ${#int_part} + ${#frac_part} ))
+    if [ "$total_digits" -gt "$precision" ]; then
+      echo "Error: decimal precision exceeds maximum ($precision)."
+      return 1
+    fi
+  fi
+  return 0
+}
