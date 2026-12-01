@@ -140,19 +140,3 @@ validate_datetime() {
   return 0
 }
 
-validate_datetime() {
-  local val="$1"
-  if [ -z "$val" ]; then
-    echo "Error: datetime value cannot be empty."
-    return 1
-  fi
-  if [[ ! "$val" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
-    echo "Error: datetime must be in YYYY-MM-DD HH:MM:SS format."
-    return 1
-  fi
-  if ! date -d "$val" +%Y-%m-%d\ %H:%M:%S >/dev/null 2>&1; then
-    echo "Error: invalid calendar date or time."
-    return 1
-  fi
-  return 0
-}
