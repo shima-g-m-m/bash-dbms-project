@@ -70,27 +70,23 @@ create_table() {
         local col_type=""
         while true; do
             IFS= read -r -p "Column $i type (int, boolean, varchar(N), decimal(P,S), text, date, datetime): " col_type || { echo; echo "Cancelled."; return 1; }
-            case "$col_type" in
-                int|boolean|text|date|datetime)
+            col_type="${col_type#"${col_type%%[![:space:]]*}"}"
+            col_type="${col_type%"${col_type##*[![:space:]]}"}"
+            if [[ "$col_type" =~ ^(int|boolean|text|date|datetime)$ ]]; then
+                break
+            elif [[ "$col_type" =~ ^varchar\(([1-9][0-9]*)\)$ ]]; then
+                break
+            elif [[ "$col_type" =~ ^decimal\(([1-9][0-9]*),([0-9]+)\)$ ]]; then
+                local dec_p="${BASH_REMATCH[1]}"
+                local dec_s="${BASH_REMATCH[2]}"
+                if [ "$dec_s" -le "$dec_p" ]; then
                     break
-                    ;;
-                varchar\([1-9][0-9]*\))
-                    break
-                    ;;
-                decimal\([1-9][0-9]*,[0-9]+\))
-                    local p="${col_type#decimal(}"; p="${p%,*}"
-                    local s="${col_type#*,}"; s="${s%)}"
-                    if [ "$s" -le "$p" ]; then
-                        break
-                    fi
-                    echo "Error: decimal scale cannot exceed precision."
-                    ;;
-                *)
-                    echo "Error: unsupported type '$col_type'."
-                    ;;
-            esac
-        done
-
+                fi
+                echo "Error: decimal scale cannot exceed precision."
+            else
+                echo "Error: unsupported type '$col_type'."
+            fi
+            done
         col_defs+=("$col_name:$col_type")
         i=$((i + 1))
     done
