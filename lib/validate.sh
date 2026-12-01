@@ -33,3 +33,24 @@ _is_reserved() {
     *) return 1 ;;
   esac
 }
+
+validate_int() {
+  local val="$1"
+  if [ -z "$val" ]; then
+    echo "Error: int value cannot be empty."
+    return 1
+  fi
+  if [[ ! "$val" =~ ^-?[0-9]+$ ]]; then
+    echo "Error: invalid integer format."
+    return 1
+  fi
+  if [[ "$val" =~ ^0[0-9]+$ || "$val" =~ ^-0 ]]; then
+    echo "Error: leading zeros are not allowed in int."
+    return 1
+  fi
+  if [ "$val" -lt -2147483648 ] || [ "$val" -gt 2147483647 ]; then
+    echo "Error: int out of range (-2147483648..2147483647)."
+    return 1
+  fi
+  return 0
+}
