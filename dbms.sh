@@ -8,6 +8,7 @@ mkdir -p "$DB_ROOT"
 source "$SCRIPT_DIR/validators/validate.sh"
 source "$SCRIPT_DIR/lib/db.sh"
 source "$SCRIPT_DIR/lib/table.sh"
+source "$SCRIPT_DIR/lib/table_manage.sh"
 
 while true; do
     echo
