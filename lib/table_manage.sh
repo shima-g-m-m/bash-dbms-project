@@ -1,5 +1,29 @@
 #!/bin/bash
 
+#-------table_manage.sh----------
+
+
+# function to find table_name_exitistence
+find_table() {
+    local db_path="$1"
+    local wanted file base
+
+    wanted=$(to_lower "$2")
+
+    for file in "$db_path"/*.meta "$db_path"/*.data; do
+        [ -e "$file" ] || continue
+        base="${file##*/}"
+        base="${base%.meta}"
+        base="${base%.data}"
+        if [ "$(to_lower "$base")" = "$wanted" ]; then
+            printf '%s\n' "$base"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 create_table() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
@@ -10,19 +34,10 @@ create_table() {
     local table_name=""
     while true; do
         IFS= read -r -p "Table name: " table_name || { echo; echo "Cancelled."; return 1; }
-        table_name="${table_name#"${table_name%%[![:space:]]*}"}"
-        table_name="${table_name%"${table_name##*[![:space:]]}"}"
 
-        if declare -F valid_name >/dev/null 2>&1; then
-            if ! valid_name "$table_name"; then
-                continue
-            fi
-        elif [[ -z "$table_name" || ! "$table_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-            echo "Error: invalid table name."
-            continue
-        fi
+        valid_name "$table_name" || continue
 
-        if [[ -e "$db_path/$table_name.meta" || -e "$db_path/$table_name.data" ]]; then
+        if find_table "$db_path" "$table_name" > /dev/null; then
             echo "Error: table '$table_name' already exists."
             continue
         fi
@@ -41,20 +56,19 @@ create_table() {
     local -a col_defs=()
     local -a seen_cols=()
     local i=1
+    local existing def
     while [ "$i" -le "$col_count" ]; do
         local col_name=""
         while true; do
             IFS= read -r -p "Column $i name: " col_name || { echo; echo "Cancelled."; return 1; }
-            if declare -F valid_name >/dev/null 2>&1; then
-                valid_name "$col_name" || continue
-            elif [[ -z "$col_name" || ! "$col_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-                echo "Error: invalid column name."
-                continue
-            fi
+
+            valid_name "$col_name" || continue
 
             local dup=0
+            local col_lower
+            col_lower=$(to_lower "$col_name")
             for existing in "${seen_cols[@]:-}"; do
-                if [[ "$existing" == "$col_name" ]]; then
+                if [[ "$(to_lower "$existing")" == "$col_lower" ]]; then
                     dup=1
                     break
                 fi
@@ -67,26 +81,21 @@ create_table() {
             break
         done
 
-        local col_type=""
+        local col_type="" type_code=0
         while true; do
             IFS= read -r -p "Column $i type (int, boolean, varchar(N), decimal(P,S), text, date, datetime): " col_type || { echo; echo "Cancelled."; return 1; }
-            col_type="${col_type#"${col_type%%[![:space:]]*}"}"
-            col_type="${col_type%"${col_type##*[![:space:]]}"}"
-            if [[ "$col_type" =~ ^(int|boolean|text|date|datetime)$ ]]; then
-                break
-            elif [[ "$col_type" =~ ^varchar\(([1-9][0-9]*)\)$ ]]; then
-                break
-            elif [[ "$col_type" =~ ^decimal\(([1-9][0-9]*),([0-9]+)\)$ ]]; then
-                local dec_p="${BASH_REMATCH[1]}"
-                local dec_s="${BASH_REMATCH[2]}"
-                if [ "$dec_s" -le "$dec_p" ]; then
-                    break
-                fi
-                echo "Error: decimal scale cannot exceed precision."
-            else
-                echo "Error: unsupported type '$col_type'."
+
+            validate_datatype "$col_type"
+            type_code=$?
+
+            if [ "$type_code" -ne 0 ]; then
+                display_validation_error "datatype" "$type_code"
+                continue
             fi
-            done
+
+            col_type=$(to_lower "$col_type")
+            break
+        done
         col_defs+=("$col_name:$col_type")
         i=$((i + 1))
     done
@@ -99,8 +108,9 @@ create_table() {
         fi
         local found_pk=0
         for existing in "${seen_cols[@]}"; do
-            if [[ "$existing" == "$pk_col" ]]; then
+            if [[ "$(to_lower "$existing")" == "$(to_lower "$pk_col")" ]]; then
                 found_pk=1
+                pk_col="$existing"
                 break
             fi
         done
@@ -144,9 +154,12 @@ list_tables() {
         base="${base%.meta}"
         base="${base%.data}"
         local seen=0
-        for t in "${tables[@]:-}"; do
-            [[ "$t" == "$base" ]] && seen=1 && break
-        done
+    for t in "${tables[@]:-}"; do
+    if [[ "$(to_lower "$t")" == "$(to_lower "$base")" ]]; then
+        seen=1
+        break
+    fi
+    done
         [[ "$seen" -eq 0 ]] && tables+=("$base")
     done
     shopt -u nullglob
@@ -171,27 +184,24 @@ drop_table() {
         return 1
     fi
 
-    local table_name=""
+    local table_name="" real_name=""
     while true; do
         IFS= read -r -p "Table name to drop: " table_name || { echo; echo "Cancelled."; return 1; }
-        table_name="${table_name#"${table_name%%[![:space:]]*}"}"
-        table_name="${table_name%"${table_name##*[![:space:]]}"}"
 
-        if [[ -z "$table_name" ]]; then
-            echo "Error: table name cannot be empty."
-            continue
-        fi
+        valid_name "$table_name" || continue
 
-        if [[ ! -e "$db_path/$table_name.meta" && ! -e "$db_path/$table_name.data" ]]; then
+        real_name=$(find_table "$db_path" "$table_name")
+        if [[ $? -ne 0 ]]; then
             echo "Error: table '$table_name' does not exist."
             continue
         fi
+        table_name="$real_name"
         break
     done
 
     local confirm=""
     IFS= read -r -p "Are you sure you want to drop '$table_name'? (y/N): " confirm || { echo; echo "Cancelled."; return 1; }
-    case "${confirm,,}" in
+    case "$(to_lower "$confirm")" in
         y|yes)
             rm -f "$db_path/$table_name.meta" "$db_path/$table_name.data"
             echo "Table '$table_name' dropped successfully."

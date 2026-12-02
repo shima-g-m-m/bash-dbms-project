@@ -1,6 +1,6 @@
-#-------Validate.sh----------
 #!/bin/bash
 
+#-------Validate.sh----------
 source "$(dirname "${BASH_SOURCE[0]}")/reserved_words.sh"
 
 to_lower() {
