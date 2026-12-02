@@ -49,10 +49,24 @@ connect_database() {
         return
     fi
 
-    if [[ ! -d "$DB_ROOT/$db_name" ]]; then
+    local wanted_lower dir_entry dir_name found_dir=""
+    wanted_lower=$(to_lower "$db_name")
+
+    for dir_entry in "$DB_ROOT"/*; do
+        [[ -d "$dir_entry" ]] || continue
+        dir_name="${dir_entry##*/}"
+        if [[ "$(to_lower "$dir_name")" == "$wanted_lower" ]]; then
+            found_dir="$dir_name"
+            break
+        fi
+    done
+
+    if [[ -z "$found_dir" ]]; then
         echo "Error: database '$db_name' does not exist."
         return
     fi
+
+    db_name="$found_dir"
 
     echo "Connected to '$db_name'."
     table_menu "$db_name"
