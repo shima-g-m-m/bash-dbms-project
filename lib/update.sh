@@ -1,88 +1,5 @@
 #!/usr/bin/env bash
 
-_update_write_rows() {
-    local db_path="$1"
-    local table_name="$2"
-    local data_file="$3"
-    shift 3
-    local -a out_rows=("$@")
-
-    local tmp_file=""
-    tmp_file=$(mktemp "$db_path/.${table_name}.data.XXXXXX") || {
-        echo "Error: failed to create temporary file."
-        return 1
-    }
-
-    local r_line=""
-    for r_line in "${out_rows[@]}"; do
-        printf '%s\n' "$r_line" >> "$tmp_file" || {
-            rm -f "$tmp_file"
-            echo "Error: failed writing updated data."
-            return 1
-        }
-    done
-
-    chmod --reference="$data_file" "$tmp_file" 2>/dev/null || chmod 664 "$tmp_file"
-
-    mv "$tmp_file" "$data_file" || {
-        rm -f "$tmp_file"
-        echo "Error: failed to replace data file."
-        return 1
-    }
-
-    return 0
-}
-
-_select_table_from_db() {
-    local db_path="$1"
-    local -n out_table_ref="$2"
-
-    local -a meta_files=()
-    shopt -s nullglob
-    meta_files=("$db_path"/*.meta)
-    shopt -u nullglob
-
-    if [[ "${#meta_files[@]}" -eq 0 ]]; then
-        echo "Info: no tables found in this database."
-        return 1
-    fi
-
-    echo
-    echo "Available tables:"
-    local m_file="" base_name="" idx=1
-    for m_file in "${meta_files[@]}"; do
-        base_name="${m_file##*/}"
-        base_name="${base_name%.meta}"
-        printf "  %d) %s\n" "$idx" "$base_name"
-        ((idx++))
-    done
-    echo
-
-    while true; do
-        local input_name=""
-        IFS= read -r -p "Table name: " input_name || {
-            echo
-            echo "Cancelled."
-            return 1
-        }
-
-        if ! valid_name "$input_name"; then
-            echo "Please re-enter a valid table name."
-            continue
-        fi
-
-        local real_name=""
-        real_name=$(find_table "$db_path" "$input_name")
-        if [[ $? -ne 0 ]]; then
-            echo "Error: table '$input_name' does not exist. Please try again."
-            continue
-        fi
-
-        out_table_ref="$real_name"
-        return 0
-    done
-}
-
 _display_table_for_update() {
     local table_name="$1"
     local column_count="$2"
@@ -375,7 +292,7 @@ update_record() {
     done
     rows[$target_row_idx]="$new_line"
 
-    _update_write_rows "$db_path" "$table_name" "$data_file" "${rows[@]}" || return 1
+    write_table_rows "$db_path" "$table_name" "$data_file" "${rows[@]}" || return 1
 
     echo "Record updated successfully."
     return 0
