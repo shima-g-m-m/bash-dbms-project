@@ -9,6 +9,14 @@ source "$SCRIPT_DIR/validators/validate.sh"
 source "$SCRIPT_DIR/lib/db.sh"
 source "$SCRIPT_DIR/lib/table.sh"
 source "$SCRIPT_DIR/lib/table_manage.sh"
+source "$SCRIPT_DIR/lib/insert.sh"
+if [[ -f "$SCRIPT_DIR/lib/update.sh" ]]; then
+    source "$SCRIPT_DIR/lib/update.sh"
+fi
+if [[ -f "$SCRIPT_DIR/lib/delete.sh" ]]; then
+    source "$SCRIPT_DIR/lib/delete.sh"
+fi
+
 
 while true; do
     echo
