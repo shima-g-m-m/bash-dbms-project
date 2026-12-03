@@ -246,29 +246,7 @@ delete_from_table() {
                 ;;
         esac
 
-        if declare -F _update_write_rows >/dev/null 2>&1; then
-            _update_write_rows "$db_path" "$table_name" "$data_file" "${remaining_rows[@]}" || return 1
-        else
-            local tmp_file=""
-            tmp_file=$(mktemp "$db_path/.${table_name}.data.XXXXXX") || {
-                echo "Error: failed to create temporary file."
-                return 1
-            }
-            local out_r=""
-            for out_r in "${remaining_rows[@]}"; do
-                printf '%s\n' "$out_r" >> "$tmp_file" || {
-                    rm -f "$tmp_file"
-                    echo "Error: failed writing data."
-                    return 1
-                }
-            done
-            chmod --reference="$data_file" "$tmp_file" 2>/dev/null || chmod 664 "$tmp_file"
-            mv "$tmp_file" "$data_file" || {
-                rm -f "$tmp_file"
-                echo "Error: failed to update data file."
-                return 1
-            }
-        fi
+	write_table_rows "$db_path" "$table_name" "$data_file" "${remaining_rows[@]}" || return 1
 
     echo "Deleted ${#deleted_rows[@]} row(s) from '$table_name'."
 

@@ -1,5 +1,149 @@
 #!/bin/bash
 
+# Managing table shared functions
+
+read_table_metadata() {
+    local name type pk_flag
+
+    col_names=()
+    col_types=()
+    col_pk=()
+    column_count=0
+    pk_index=-1
+
+    if [[ ! -r "$meta_file" ]]; then
+        echo "Error: cannot read table metadata."
+        return 1
+    fi
+
+    while IFS=: read -r name type pk_flag || [[ -n "$name" ]]; do
+        if [[ -z "$name" ]]; then
+            continue
+        fi
+        col_names+=("$name")
+        col_types+=("$type")
+        if [[ "$pk_flag" == "pk=true" ]]; then
+            col_pk+=("true")
+            pk_index=$column_count
+        else
+            col_pk+=("false")
+        fi
+        column_count=$((column_count + 1))
+    done < "$meta_file"
+
+    if [ "$column_count" -eq 0 ]; then
+        echo "Error: table has no columns."
+        return 1
+    fi
+    return 0
+}
+
+# Prints the column list with datatypes. Marks the primary key.
+show_columns() {
+    local i=0
+    local base_type
+
+    echo
+    echo "========== AVAILABLE COLUMNS =========="
+    echo
+    while [ "$i" -lt "$column_count" ]; do
+        base_type=$(printf '%s' "${col_types[$i]%%(*}" | tr 'a-z' 'A-Z')
+        if [[ "${col_pk[$i]}" == "true" ]]; then
+            printf "%d. %-12s %-12s %s\n" $((i + 1)) "${col_names[$i]}" "($base_type)" "[PRIMARY KEY]"
+        else
+            printf "%d. %-12s %s\n" $((i + 1)) "${col_names[$i]}" "($base_type)"
+        fi
+        i=$((i + 1))
+    done
+    echo
+}
+
+
+# select the table from database
+_select_table_from_db() {
+    local db_path="$1"
+    local -n out_table_ref="$2"
+
+    local -a meta_files=()
+    shopt -s nullglob
+    meta_files=("$db_path"/*.meta)
+    shopt -u nullglob
+
+    if [[ "${#meta_files[@]}" -eq 0 ]]; then
+        echo "Info: no tables found in this database."
+        return 1
+    fi
+
+    echo
+    echo "Available tables:"
+    local m_file="" base_name="" idx=1
+    for m_file in "${meta_files[@]}"; do
+        base_name="${m_file##*/}"
+        base_name="${base_name%.meta}"
+        printf "  %d) %s\n" "$idx" "$base_name"
+        ((idx++))
+    done
+    echo
+
+    while true; do
+        local input_name=""
+        IFS= read -r -p "Table name: " input_name || {
+            echo
+            echo "Cancelled."
+            return 1
+        }
+
+        if ! valid_name "$input_name"; then
+            echo "Please re-enter a valid table name."
+            continue
+        fi
+
+        local real_name=""
+        real_name=$(find_table "$db_path" "$input_name")
+        if [[ $? -ne 0 ]]; then
+            echo "Error: table '$input_name' does not exist. Please try again."
+            continue
+        fi
+
+        out_table_ref="$real_name"
+        return 0
+    done
+}
+
+write_table_rows() {
+    local db_path="$1"
+    local table_name="$2"
+    local data_file="$3"
+    shift 3
+    local -a out_rows=("$@")
+
+    local tmp_file=""
+    tmp_file=$(mktemp "$db_path/.${table_name}.data.XXXXXX") || {
+        echo "Error: failed to create temporary file."
+        return 1
+    }
+
+    local r_line=""
+    for r_line in "${out_rows[@]}"; do
+        printf '%s\n' "$r_line" >> "$tmp_file" || {
+            rm -f "$tmp_file"
+            echo "Error: failed writing updated data."
+            return 1
+        }
+    done
+
+    chmod --reference="$data_file" "$tmp_file" 2>/dev/null || chmod 664 "$tmp_file"
+
+    mv "$tmp_file" "$data_file" || {
+        rm -f "$tmp_file"
+        echo "Error: failed to replace data file."
+        return 1
+    }
+
+    return 0
+}
+
+# table menu for options
 table_menu() {
     local db_name="$1"
     local db_path="$DB_ROOT/$db_name"
