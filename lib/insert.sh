@@ -364,6 +364,28 @@ insert_record() {
     local -a col_types=()
     local -a col_pk=()
 
+    if declare -F list_tables >/dev/null 2>&1; then
+        list_tables "$db_path"
+    else
+        local -a _meta_files=()
+        local _m="" _t=""
+        shopt -s nullglob
+        _meta_files=("$db_path"/*.meta)
+        shopt -u nullglob
+        if [[ "${#_meta_files[@]}" -eq 0 ]]; then
+            echo "No tables found."
+            return 1
+        fi
+        echo "Tables:"
+        for _m in "${_meta_files[@]}"; do
+            _t="${_m##*/}"
+            _t="${_t%.meta}"
+            printf '%s
+' "$_t"
+        done
+    fi
+    echo
+
     IFS= read -r -p "Table name: " table_name || { echo; echo "Cancelled."; return 1; }
 
     valid_name "$table_name" || return 1
