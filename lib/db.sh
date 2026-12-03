@@ -64,12 +64,35 @@ connect_database() {
     fi
 
     list_databases
-    IFS= read -r -p "Enter database name to connect to: " db_name
 
-    if ! valid_name "$db_name"; then
-        return
-    fi
+    local db_name wanted_lower dir_entry dir_name found_dir
+    while true; do
+        IFS= read -r -p "Enter database name to connect to: " db_name
 
+        if ! valid_name "$db_name"; then
+            echo "Please retype the database name."
+            continue
+        fi
+
+        wanted_lower=$(to_lower "$db_name")
+        found_dir=""
+
+        for dir_entry in "$DB_ROOT"/*; do
+            [[ -d "$dir_entry" ]] || continue
+            dir_name="${dir_entry##*/}"
+            if [[ "$(to_lower "$dir_name")" == "$wanted_lower" ]]; then
+                found_dir="$dir_name"
+                break
+            fi
+        done
+
+        if [[ -n "$found_dir" ]]; then
+            db_name="$found_dir"
+            break
+        fi
+
+        echo "Error: database '$db_name' does not exist. Please retype it."
+    done
     local real_db_name=""
     real_db_name=$(_find_database_dir "$db_name")
     if [[ $? -ne 0 || -z "$real_db_name" ]]; then

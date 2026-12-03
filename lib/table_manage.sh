@@ -5,17 +5,29 @@
 
 # function to find table_name_exitistence
 find_table() {
-    local db_path="$1"
-    local wanted file base
+    local db_path table_query
 
-    wanted=$(to_lower "$2")
+    if [[ -d "${1:-}" ]]; then
+        db_path="$1"
+        table_query="${2:-}"
+    else
+        db_path="${CURRENT_DB_PATH:-}"
+        table_query="${1:-}"
+    fi
+
+    [[ -n "$db_path" && -d "$db_path" && -n "$table_query" ]] || return 1
+
+    local wanted file base base_lower
+    wanted=$(to_lower "$table_query")
 
     for file in "$db_path"/*.meta "$db_path"/*.data; do
         [ -e "$file" ] || continue
         base="${file##*/}"
         base="${base%.meta}"
         base="${base%.data}"
-        if [ "$(to_lower "$base")" = "$wanted" ]; then
+        base_lower=$(to_lower "$base")
+
+        if [ "$base_lower" = "$wanted" ]; then
             printf '%s\n' "$base"
             return 0
         fi

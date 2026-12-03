@@ -13,6 +13,9 @@ source "$SCRIPT_DIR/lib/insert.sh"
 if [[ -f "$SCRIPT_DIR/lib/update.sh" ]]; then
     source "$SCRIPT_DIR/lib/update.sh"
 fi
+if [[ -f "$SCRIPT_DIR/lib/delete.sh" ]]; then
+    source "$SCRIPT_DIR/lib/delete.sh"
+fi
 
 
 while true; do
