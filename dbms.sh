@@ -10,6 +10,9 @@ source "$SCRIPT_DIR/lib/db.sh"
 source "$SCRIPT_DIR/lib/table.sh"
 source "$SCRIPT_DIR/lib/table_manage.sh"
 source "$SCRIPT_DIR/lib/insert.sh"
+if [[ -f "$SCRIPT_DIR/lib/update.sh" ]]; then
+    source "$SCRIPT_DIR/lib/update.sh"
+fi
 
 
 while true; do
