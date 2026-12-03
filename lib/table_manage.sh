@@ -83,7 +83,7 @@ create_table() {
 
         local col_type="" type_code=0
         while true; do
-            IFS= read -r -p "Column $i type (int, boolean, varchar(N), decimal(P,S), text, date, datetime): " col_type || { echo; echo "Cancelled."; return 1; }
+            IFS= read -r -p "Column $i type (int, varchar(N)): " col_type || { echo; echo "Cancelled."; return 1; }
 
             validate_datatype "$col_type"
             type_code=$?

@@ -48,8 +48,8 @@ table_menu() {
                 fi
                 ;;
             4)
-                if declare -F insert_into_table >/dev/null 2>&1; then
-                    insert_into_table "$CURRENT_DB_PATH"
+                if declare -F insert_record  >/dev/null 2>&1; then
+                    insert_record "$CURRENT_DB_PATH"
                 else
                     echo "[TODO] insert_into_table not implemented yet."
                 fi

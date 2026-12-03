@@ -9,6 +9,8 @@ source "$SCRIPT_DIR/validators/validate.sh"
 source "$SCRIPT_DIR/lib/db.sh"
 source "$SCRIPT_DIR/lib/table.sh"
 source "$SCRIPT_DIR/lib/table_manage.sh"
+source "$SCRIPT_DIR/lib/insert.sh"
+
 
 while true; do
     echo
