@@ -36,6 +36,27 @@ list_databases() {
     ls -1 "$DB_ROOT"
 }
 
+_find_database_dir() {
+    local target_name="$1"
+    local target_lower entry entry_name entry_lower
+
+    target_lower=$(to_lower "$target_name")
+
+    for entry in "$DB_ROOT"/* "$DB_ROOT"/.[!.]* "$DB_ROOT"/..?*; do
+        if [[ -d "$entry" ]]; then
+            entry_name=$(basename "$entry")
+            entry_lower=$(to_lower "$entry_name")
+            if [[ "$entry_lower" == "$target_lower" ]]; then
+                printf '%s
+' "$entry_name"
+                return 0
+            fi
+        fi
+    done
+
+    return 1
+}
+
 connect_database() {
     if [[ -z "$(ls -A "$DB_ROOT")" ]]; then
         echo "No databases found. Create one first."
@@ -49,13 +70,15 @@ connect_database() {
         return
     fi
 
-    if [[ ! -d "$DB_ROOT/$db_name" ]]; then
+    local real_db_name=""
+    real_db_name=$(_find_database_dir "$db_name")
+    if [[ $? -ne 0 || -z "$real_db_name" ]]; then
         echo "Error: database '$db_name' does not exist."
         return
     fi
 
-    echo "Connected to '$db_name'."
-    table_menu "$db_name"
+    echo "Connected to '$real_db_name'."
+    table_menu "$real_db_name"
 }
 
 drop_database() {
@@ -71,16 +94,18 @@ drop_database() {
         return
     fi
 
-    if [[ ! -d "$DB_ROOT/$db_name" ]]; then
+    local real_db_name=""
+    real_db_name=$(_find_database_dir "$db_name")
+    if [[ $? -ne 0 || -z "$real_db_name" ]]; then
         echo "Error: database '$db_name' does not exist."
         return
     fi
 
-    read -p "Drop '$db_name' and ALL its tables? (y/n): " answer
+    read -p "Drop '$real_db_name' and ALL its tables? (y/n): " answer
 
     case "$answer" in
-        y|Y|yes|YES) rm -r "$DB_ROOT/$db_name"
-                     echo "Database '$db_name' dropped." ;;
+        y|Y|yes|YES) rm -r "$DB_ROOT/$real_db_name"
+                     echo "Database '$real_db_name' dropped." ;;
         *)           echo "Drop cancelled." ;;
     esac
 }
