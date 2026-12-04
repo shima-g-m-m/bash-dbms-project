@@ -1,60 +1,6 @@
 #!/bin/bash
 
-read_table_metadata() {
-    local name type pk_flag
-
-    col_names=()
-    col_types=()
-    col_pk=()
-    column_count=0
-    pk_index=-1
-
-    if [[ ! -r "$meta_file" ]]; then
-        echo "Error: cannot read table metadata."
-        return 1
-    fi
-
-    while IFS=: read -r name type pk_flag || [[ -n "$name" ]]; do
-        if [[ -z "$name" ]]; then
-            continue
-        fi
-        col_names+=("$name")
-        col_types+=("$type")
-        if [[ "$pk_flag" == "pk=true" ]]; then
-            col_pk+=("true")
-            pk_index=$column_count
-        else
-            col_pk+=("false")
-        fi
-        column_count=$((column_count + 1))
-    done < "$meta_file"
-
-    if [ "$column_count" -eq 0 ]; then
-        echo "Error: table has no columns."
-        return 1
-    fi
-    return 0
-}
-
-# Prints the column list with datatypes. Marks the primary key.
-show_columns() {
-    local i=0
-    local base_type
-
-    echo
-    echo "========== AVAILABLE COLUMNS =========="
-    echo
-    while [ "$i" -lt "$column_count" ]; do
-        base_type=$(printf '%s' "${col_types[$i]%%(*}" | tr 'a-z' 'A-Z')
-        if [[ "${col_pk[$i]}" == "true" ]]; then
-            printf "%d. %-12s %-12s %s\n" $((i + 1)) "${col_names[$i]}" "($base_type)" "[PRIMARY KEY]"
-        else
-            printf "%d. %-12s %s\n" $((i + 1)) "${col_names[$i]}" "($base_type)"
-        fi
-        i=$((i + 1))
-    done
-    echo
-}
+#-------insert.sh----------
 
 # Returns 0 if the primary key value already exists in the data file,
 # 1 if it does not. The value must be in stored (escaped) form.

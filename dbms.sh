@@ -16,7 +16,9 @@ fi
 if [[ -f "$SCRIPT_DIR/lib/delete.sh" ]]; then
     source "$SCRIPT_DIR/lib/delete.sh"
 fi
-
+if [[ -f "$SCRIPT_DIR/lib/select.sh" ]]; then
+    source "$SCRIPT_DIR/lib/select.sh"
+fi
 
 while true; do
     echo
