@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+#-------delete.sh----------
+
 _delete_format_val() {
     local val="${1:-}"
     if [[ "$val" == '\N' || -z "$val" ]]; then

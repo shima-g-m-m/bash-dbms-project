@@ -1,5 +1,7 @@
 #!/bin/bash
 
+#-------table.sh----------
+
 # Managing table shared functions
 
 read_table_metadata() {

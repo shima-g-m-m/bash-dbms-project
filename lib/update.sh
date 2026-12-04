@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+#-------update.sh----------
+
 _display_table_for_update() {
     local table_name="$1"
     local column_count="$2"
