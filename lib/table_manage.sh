@@ -3,7 +3,7 @@
 #-------table_manage.sh----------
 
 
-# function to find table_name_exitistence
+# function to find table_name_exisitence
 find_table() {
     local db_path table_query
 
