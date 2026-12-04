@@ -2,39 +2,7 @@
 
 #-------update.sh----------
 
-_display_table_for_update() {
-    local table_name="$1"
-    local column_count="$2"
-    shift 2
-    local -a headers=("${@:1:$column_count}")
-    local -a table_rows=("${@:$((column_count + 1))}")
 
-    echo
-    echo "========== TABLE: $table_name =========="
-
-    local header_line=""
-    local h_idx=0
-    for (( h_idx = 0; h_idx < column_count; h_idx++ )); do
-        if [[ "$h_idx" -eq 0 ]]; then
-            header_line="${headers[$h_idx]}"
-        else
-            header_line+="|${headers[$h_idx]}"
-        fi
-    done
-
-    if command -v column >/dev/null 2>&1; then
-        {
-            printf '%s\n' "$header_line"
-            printf '%s\n' "${table_rows[@]}"
-        } | column -t -s '|'
-    else
-        printf '%s\n' "$header_line"
-        echo "----------------------------------------"
-        printf '%s\n' "${table_rows[@]}"
-    fi
-    echo "========================================"
-    echo
-}
 
 update_record() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
@@ -50,7 +18,7 @@ update_record() {
     local -a col_types=()
     local -a col_pk=()
 
-    _select_table_from_db "$db_path" table_name || return 1
+    select_table_from_db "$db_path" table_name || return 1
 
     meta_file="$db_path/$table_name.meta"
     data_file="$db_path/$table_name.data"
@@ -74,7 +42,7 @@ update_record() {
         return 0
     fi
 
-    _display_table_for_update "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
+    display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
 
     local target_row_idx=-1
 

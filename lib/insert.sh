@@ -303,45 +303,19 @@ insert_record() {
         return 1
     fi
 
-    local table_name="" real_name=""
+    local table_name=""
     local meta_file="" data_file=""
     local column_count=0 pk_index=-1
     local -a col_names=()
     local -a col_types=()
     local -a col_pk=()
 
-    if declare -F list_tables >/dev/null 2>&1; then
-        list_tables "$db_path"
-    else
-        local -a _meta_files=()
-        local _m="" _t=""
-        shopt -s nullglob
-        _meta_files=("$db_path"/*.meta)
-        shopt -u nullglob
-        if [[ "${#_meta_files[@]}" -eq 0 ]]; then
-            echo "No tables found."
-            return 1
-        fi
-        echo "Tables:"
-        for _m in "${_meta_files[@]}"; do
-            _t="${_m##*/}"
-            _t="${_t%.meta}"
-            printf '%s
-' "$_t"
-        done
-    fi
+    # ----- Step 1: choose the table -----
+    echo
+    echo "========== INSERT INTO TABLE =========="
     echo
 
-    IFS= read -r -p "Table name: " table_name || { echo; echo "Cancelled."; return 1; }
-
-    valid_name "$table_name" || return 1
-
-    real_name=$(find_table "$db_path" "$table_name")
-    if [[ $? -ne 0 ]]; then
-        echo "Error: table '$table_name' does not exist."
-        return 1
-    fi
-    table_name="$real_name"
+    select_table_from_db "$db_path" table_name || return 1
 
     meta_file="$db_path/$table_name.meta"
     data_file="$db_path/$table_name.data"

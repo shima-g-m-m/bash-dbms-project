@@ -81,6 +81,7 @@ _select_collect_rows() {
         fi
 
         k=0
+
         while [ "$k" -lt "${#selected_indexes[@]}" ]; do
             index="${selected_indexes[$k]}"
             raw_cell="${fields[$index]:-}"
@@ -168,69 +169,37 @@ _select_print_result() {
 }
 
 select_from_table() {
-    local db_path="$CURRENT_DB_PATH"
+    local db_path="${1:-${CURRENT_DB_PATH:-}}"
 
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
-        echo "Error: No database is currently connected."
+        echo "Error: valid database path is required."
         return 1
     fi
 
     local table_name=""
     local meta_file="" data_file=""
+    local choice="" col_type="" value=""
     local column_count=0 pk_index=-1
+    local where_enabled=0 where_index=-1 #flag of where and no. of column of condition
+    local where_base_type="" where_operator="" where_value=""
+    local result_count=0 #to return no. of rows
+    local pick_count=0 index=0 i=0 code=0
+    local operator_count=0 duplicate=0 selected_index=0
+
     local -a col_names=()
     local -a col_types=()
     local -a col_pk=()
     local -a selected_indexes=() #to keep the preserved selection of user to columns
     local -a result_cells=()
-    local result_count=0  #to return no. of rows
-    local where_enabled=0 where_index=-1  #flag of where and no. of column of condition
-    local where_base_type="" where_operator="" where_value=""
-
-    local -a table_list=()
     local -a operator_list=()
-    local meta_path="" base_name="" choice="" col_type="" value=""
-    local table_count=0 operator_count=0
-    local pick_count=0 index=0 i=0 code=0
-    local duplicate=0 selected_index=0
+
 
     # ----- Step 1: choose the table -----
-    shopt -s nullglob
-    for meta_path in "$db_path"/*.meta; do
-        base_name="${meta_path##*/}"
-        table_list+=("${base_name%.meta}")
-    done
-    shopt -u nullglob
-
-    if [ "${#table_list[@]}" -eq 0 ]; then
-        echo "Info: no tables found in this database."
-        return 1
-    fi
-
     echo
     echo "========== SELECT FROM TABLE =========="
     echo
-    echo "Available Tables:"
-    echo
-    i=1
-    for base_name in "${table_list[@]}"; do
-        printf "%d. %s\n" "$i" "$base_name"
-        i=$((i + 1))
-    done
-    echo
 
-    table_count="${#table_list[@]}"
-    while true; do
-        IFS= read -r -p "Choose table number: " choice || { echo; echo "Cancelled."; return 1; }
-
-        # Length is compared first, so a huge number never reaches arithmetic.
-        if [[ ! "$choice" =~ ^[1-9][0-9]*$ ]] || [ "${#choice}" -gt "${#table_count}" ] || [ "$choice" -gt "$table_count" ]; then
-            echo "Error: enter a number between 1 and $table_count."
-            continue
-        fi
-        break
-    done
-    table_name="${table_list[$((choice - 1))]}"  # get the table from the list of tables to upload .meta .date files
+    select_table_from_db "$db_path" table_name || return 1
 
     meta_file="$db_path/$table_name.meta"
     data_file="$db_path/$table_name.data"
@@ -293,7 +262,7 @@ select_from_table() {
                     	     break
                     	fi
                     done
-                    
+
                     if [ "$duplicate" -eq 1 ]; then
                          echo "Error: column '${col_names[$index]}' is already selected."
                          continue
@@ -338,14 +307,14 @@ select_from_table() {
         where_base_type=$(to_lower "${col_type%%(*}")
 
         case "$where_base_type" in
-            int)     
-            	operator_list=("=" "!=" "<>" ">" ">=" "<" "<=" "IS NULL" "IS NOT NULL") 
+            int)
+            	operator_list=("=" "!=" "<>" ">" ">=" "<" "<=" "IS NULL" "IS NOT NULL")
             	;;
-            varchar) 
-            	operator_list=("=" "!=" "<>" "IS NULL" "IS NOT NULL") 
+            varchar)
+            	operator_list=("=" "!=" "<>" "IS NULL" "IS NOT NULL")
             	;;
-            *)       
-            	operator_list=("IS NULL" "IS NOT NULL") 
+            *)
+            	operator_list=("IS NULL" "IS NOT NULL")
             	;;
         esac
 
@@ -396,6 +365,7 @@ select_from_table() {
 
     # ----- Step 4: read the data and show the result -----
     _select_collect_rows
+
 
     if [ "$result_count" -eq 0 ]; then
         echo

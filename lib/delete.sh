@@ -58,12 +58,7 @@ delete_from_table() {
         local -a col_types=()
         local -a col_pk=()
 
-        if declare -F _select_table_from_db >/dev/null 2>&1; then
-            _select_table_from_db "$db_path" table_name || return 1
-        else
-            echo "Error: table selection helper is unavailable."
-            return 1
-        fi
+        select_table_from_db "$db_path" table_name || return 1
 
         meta_file="$db_path/$table_name.meta"
         data_file="$db_path/$table_name.data"
@@ -92,8 +87,8 @@ delete_from_table() {
             return 0
         fi
 
-        if declare -F _display_table_for_update >/dev/null 2>&1; then
-            _display_table_for_update "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
+        if declare -F display_table  >/dev/null 2>&1; then
+            display_table  "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
         fi
 
         echo "Delete options:"

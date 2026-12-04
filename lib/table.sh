@@ -62,61 +62,198 @@ show_columns() {
 
 
 # select the table from database
-_select_table_from_db() {
+
+# Allows the user to select a table by number or by name.
+# Returns the selected table name through the caller's variable.
+select_table_from_db() {
     local db_path="$1"
     local -n out_table_ref="$2"
 
-    local -a meta_files=()
-    shopt -s nullglob
-    meta_files=("$db_path"/*.meta)
-    shopt -u nullglob
+    local selection=""
+    local choice=""
+    local selected_table=""
+    local real_name=""
+    local table_count=0
 
-    if [[ "${#meta_files[@]}" -eq 0 ]]; then
-        echo "Info: no tables found in this database."
+    local -a table_list=()
+
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        echo "Error: valid database path is required."
         return 1
     fi
 
     echo
-    echo "Available tables:"
-    local m_file="" base_name="" idx=1
-    for m_file in "${meta_files[@]}"; do
-        base_name="${m_file##*/}"
-        base_name="${base_name%.meta}"
-        printf "  %d) %s\n" "$idx" "$base_name"
-        ((idx++))
-    done
+    list_tables "$db_path" table_list || return 1
+
+    if [[ "${#table_list[@]}" -eq 0 ]]; then
+        return 1
+    fi
+
+    table_count="${#table_list[@]}"
+
+    echo "Choose table selection method:"
+    echo "1. Select by number"
+    echo "2. Enter table name"
     echo
 
     while true; do
-        local input_name=""
-        IFS= read -r -p "Table name: " input_name || {
+        IFS= read -r -p "Choose: " selection || {
             echo
             echo "Cancelled."
             return 1
         }
 
-        if ! valid_name "$input_name"; then
-            echo "Please re-enter a valid table name."
-            continue
-        fi
+        case "$selection" in
+            1)
+                while true; do
+                    IFS= read -r -p "Choose table number: " choice || {
+                        echo
+                        echo "Cancelled."
+                        return 1
+                    }
 
-        local real_name=""
-        real_name=$(find_table "$db_path" "$input_name")
-        if [[ $? -ne 0 ]]; then
-            echo "Error: table '$input_name' does not exist. Please try again."
-            continue
-        fi
+                    if [[ ! "$choice" =~ ^[1-9][0-9]*$ ]] ||
+                       [[ "${#choice}" -gt "${#table_count}" ]] ||
+                       [[ "$choice" -gt "$table_count" ]]; then
+                        echo "Error: enter a number between 1 and $table_count."
+                        continue
+                    fi
 
-        out_table_ref="$real_name"
-        return 0
+                    selected_table="${table_list[$((choice - 1))]}"
+                    break
+                done
+                break
+                ;;
+
+            2)
+                while true; do
+                    IFS= read -r -p "Enter table name: " selected_table || {
+                        echo
+                        echo "Cancelled."
+                        return 1
+                    }
+
+                    if [[ -z "$selected_table" ]]; then
+                        echo "Error: table name cannot be empty."
+                        continue
+                    fi
+
+                    if ! real_name=$(find_table "$db_path" "$selected_table"); then
+                        echo "Error: table '$selected_table' does not exist."
+                        continue
+                    fi
+
+                    selected_table="$real_name"
+                    break
+                done
+                break
+                ;;
+
+            *)
+                echo "Error: choose 1 or 2."
+                ;;
+        esac
     done
+
+    out_table_ref="$selected_table"
+    return 0
 }
 
+# Displays the table with aligned columns before updating.
+display_table() {
+    local table_name="$1"
+    local column_count="$2"
+    shift 2
+
+    local -a headers=("${@:1:column_count}")
+    local -a table_rows=("${@:column_count + 1}")
+    local -a widths=()
+    local -a fields=()
+
+    local i=0 j=0
+    local row=""
+    local line=""
+    local piece=""
+    local dashes=""
+    local cell=""
+
+    # Calculate initial widths from column headers.
+    i=0
+    while [ "$i" -lt "$column_count" ]; do
+        widths[$i]=${#headers[$i]}
+        i=$((i + 1))
+    done
+
+    # Calculate the maximum width for each column using table data.
+    for row in "${table_rows[@]}"; do
+        IFS='|' read -r -a fields <<< "$row|"
+
+        i=0
+        while [ "$i" -lt "$column_count" ]; do
+            cell="${fields[$i]:-}"
+
+            if [ "${#cell}" -gt "${widths[$i]}" ]; then
+                widths[$i]=${#cell}
+            fi
+
+            i=$((i + 1))
+        done
+    done
+
+    echo
+    echo "========== TABLE: $table_name =========="
+    echo
+
+    # Header row.
+    line="|"
+    i=0
+    while [ "$i" -lt "$column_count" ]; do
+        printf -v piece ' %-*s |' "${widths[$i]}" "${headers[$i]}"
+        line+="$piece"
+        i=$((i + 1))
+    done
+    echo "$line"
+
+    # Separator row.
+    line="|"
+    i=0
+    while [ "$i" -lt "$column_count" ]; do
+        printf -v dashes '%*s' "$((widths[$i] + 2))" ''
+        line+="${dashes// /-}|"
+        i=$((i + 1))
+    done
+    echo "$line"
+
+    # Data rows.
+    for row in "${table_rows[@]}"; do
+        IFS='|' read -r -a fields <<< "$row|"
+
+        line="|"
+        i=0
+
+        while [ "$i" -lt "$column_count" ]; do
+            cell="${fields[$i]:-}"
+
+            printf -v piece ' %-*s |' "${widths[$i]}" "$cell"
+            line+="$piece"
+
+            i=$((i + 1))
+        done
+
+        echo "$line"
+    done
+
+    echo
+    echo "========================================"
+    echo
+}
+# Writes all table rows to the data file.
 write_table_rows() {
     local db_path="$1"
     local table_name="$2"
     local data_file="$3"
     shift 3
+
     local -a out_rows=("$@")
 
     local tmp_file=""
