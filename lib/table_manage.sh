@@ -153,72 +153,89 @@ create_table() {
 
 list_tables() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
+    local array_name="${2:-}"
+
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
         echo "Error: valid database path is required."
         return 1
     fi
 
     local -a tables=()
-    local f base
-    shopt -s nullglob
+    local f base t seen=0 i=0
+
     for f in "$db_path"/*.meta "$db_path"/*.data; do
+        [[ -f "$f" ]] || continue
+
         base="${f##*/}"
         base="${base%.meta}"
         base="${base%.data}"
-        local seen=0
-    for t in "${tables[@]:-}"; do
-    if [[ "$(to_lower "$t")" == "$(to_lower "$base")" ]]; then
-        seen=1
-        break
-    fi
-    done
-        [[ "$seen" -eq 0 ]] && tables+=("$base")
-    done
-    shopt -u nullglob
 
-    if [ "${#tables[@]}" -eq 0 ]; then
-        echo "No tables found."
+        seen=0
+
+        for t in "${tables[@]}"; do
+            if [[ "$(to_lower "$t")" == "$(to_lower "$base")" ]]; then
+                seen=1
+                break
+            fi
+        done
+
+        if [[ "$seen" -eq 0 ]]; then
+            tables+=("$base")
+        fi
+    done
+
+    if [[ -n "$array_name" ]]; then
+        local -n tables_ref="$array_name"
+        tables_ref=("${tables[@]}")
+    fi
+
+    if [[ "${#tables[@]}" -eq 0 ]]; then
+        echo "Info: no tables found in this database."
         return 0
     fi
 
-    echo "Tables:"
-    local t
+    echo
+    echo "========== AVAILABLE TABLES =========="
+    echo
+
     for t in "${tables[@]}"; do
-        echo "  - $t"
+        i=$((i + 1))
+        printf "%d. %s\n" "$i" "$t"
     done
+
+    echo
     return 0
 }
-
 drop_table() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
+
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
         echo "Error: valid database path is required."
         return 1
     fi
 
-    local table_name="" real_name=""
-    while true; do
-        IFS= read -r -p "Table name to drop: " table_name || { echo; echo "Cancelled."; return 1; }
+    local table_name=""
 
-        valid_name "$table_name" || continue
-
-        real_name=$(find_table "$db_path" "$table_name")
-        if [[ $? -ne 0 ]]; then
-            echo "Error: table '$table_name' does not exist."
-            continue
-        fi
-        table_name="$real_name"
-        break
-    done
+    if ! select_table_from_db "$db_path" table_name; then
+        echo "Cancelled."
+        return 1
+    fi
 
     local confirm=""
-    IFS= read -r -p "Are you sure you want to drop '$table_name'? (y/N): " confirm || { echo; echo "Cancelled."; return 1; }
+    IFS= read -r -p "Are you sure you want to drop '$table_name'? (y/N): " confirm || {
+        echo
+        echo "Cancelled."
+        return 1
+    }
+
     case "$(to_lower "$confirm")" in
         y|yes)
             rm -f "$db_path/$table_name.meta" "$db_path/$table_name.data"
+
             echo "Table '$table_name' dropped successfully."
             return 0
             ;;
+
         *)
             echo "Cancelled."
             return 1
