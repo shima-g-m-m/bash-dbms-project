@@ -34,79 +34,105 @@ check_primary_key() {
     return 1
 }
 
+# Checks one typed value for one column. Shared by the CLI and the GUI.
+# It never reads input and never prints anything.
+#   $1 = column index, $2 = the text the user typed
+# On success it sets entered_value (stored form).
+# On failure it sets value_error (the message to show).
+# Both variables belong to the caller (declare them local there).
+# Returns 0 if valid, 1 if the value is not valid (ask again),
+# 2 if the data file cannot be read (stop).
+process_column_value() {
+    local index="$1"
+    local input="$2"
+    local col_type="${col_types[$index]}"
+    local base_type=$(to_lower "${col_type%%(*}")
+    local is_pk="${col_pk[$index]}"
+    local value="" escaped_value="" length=0 code=0
+
+    value_error=""
+
+    if [[ -z "$input" ]]; then
+        value_error="Error: value cannot be empty (type NULL for no value)."
+        return 1
+    fi
+
+    if [[ "$input" == *"|"* ]]; then
+        value_error="Error: '|' is not allowed."
+        return 1
+    fi
+
+    if [[ "$(to_lower "$input")" == "null" ]]; then
+        if [[ "$is_pk" == "true" ]]; then
+            value_error="Error: primary key cannot be NULL."
+            return 1
+        fi
+        entered_value='\N'
+        return 0
+    fi
+
+    value="$input"
+    if [[ "$base_type" == "varchar" ]]; then
+        length=${#input}
+        if [[ $length -ge 2 && "$input" == \"*\" ]]; then
+            value="${input:1:$((length - 2))}"
+        fi
+    fi
+
+    if [[ "$is_pk" == "true" && -z "$value" ]]; then
+        value_error="Error: primary key value cannot be empty."
+        return 1
+    fi
+
+    validate_value_by_type "$col_type" "$value"
+    code=$?
+    if [ "$code" -ne 0 ]; then
+        value_error=$(display_validation_error "value" "$code")
+        return 1
+    fi
+
+    # Double every backslash (see the format notes at the top).
+    escaped_value="${value//\\/\\\\}"
+
+    if [[ "$is_pk" == "true" ]]; then
+        check_primary_key "$data_file" "$pk_index" "$escaped_value"
+        code=$?
+        if [ "$code" -eq 0 ]; then
+            value_error="Error: Primary key value '$value' already exists."
+            return 1
+        elif [ "$code" -eq 2 ]; then
+            value_error="Error: cannot read table data file."
+            return 2
+        fi
+    fi
+
+    entered_value="$escaped_value"
+    return 0
+}
+
 # Asks for the value of one column until it is valid.
 # Result is returned in the variable entered_value (stored form).
 # Returns 1 only if input ends (Ctrl-D).
 read_column_value() {
     local index="$1"
     local col_name="${col_names[$index]}"
-    local col_type="${col_types[$index]}"
-    local base_type=$(to_lower "${col_type%%(*}")
-    local is_pk="${col_pk[$index]}"
-    local input="" value="" escaped_value="" length=0 code=0
+    local input="" value_error="" code=0
 
     while true; do
         IFS= read -r -p "Enter $col_name: " input || { echo; echo "Cancelled."; return 1; }
 
-        if [[ -z "$input" ]]; then
-            echo "Error: value cannot be empty (type NULL for no value)."
-            continue
-        fi
+        process_column_value "$index" "$input"
+        code=$?
 
-        if [[ "$input" == *"|"* ]]; then
-            echo "Error: '|' is not allowed."
-            continue
-        fi
-
-
-        if [[ "$(to_lower "$input")" == "null" ]]; then
-            if [[ "$is_pk" == "true" ]]; then
-                echo "Error: primary key cannot be NULL."
-                continue
-            fi
-            entered_value='\N'
+        if [ "$code" -eq 0 ]; then
             return 0
         fi
 
+        echo "$value_error"
 
-        value="$input"
-        if [[ "$base_type" == "varchar" ]]; then
-            length=${#input}
-            if [[ $length -ge 2 && "$input" == \"*\" ]]; then
-                value="${input:1:$((length - 2))}"
-            fi
+        if [ "$code" -eq 2 ]; then
+            return 1
         fi
-
-        if [[ "$is_pk" == "true" && -z "$value" ]]; then
-            echo "Error: primary key value cannot be empty."
-            continue
-        fi
-
-        validate_value_by_type "$col_type" "$value"
-        code=$?
-        if [ "$code" -ne 0 ]; then
-            display_validation_error "value" "$code"
-            continue
-        fi
-
-        # Double every backslash (see the format notes at the top).
-        escaped_value="${value//\\/\\\\}"
-
-        if [[ "$is_pk" == "true" ]]; then
-            if check_primary_key "$data_file" "$pk_index" "$escaped_value"; then
-                echo "Error: Primary key value '$value' already exists."
-                continue
-            else
-        	code=$?
-        	if [[ $code -eq 2 ]]; then
-            	    echo "Error: cannot read table data file."
-            	    return 1
-                fi
-            fi
-        fi
-
-        entered_value="$escaped_value"
-        return 0
     done
 }
 

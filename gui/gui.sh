@@ -18,6 +18,9 @@ fi
 if [ -f "$GUI_DIR/table_gui.sh" ]; then
     source "$GUI_DIR/table_gui.sh"
 fi
+if [ -f "$GUI_DIR/record_gui.sh" ]; then
+    source "$GUI_DIR/record_gui.sh"
+fi
 
 run_gui() {
     local choice=""
