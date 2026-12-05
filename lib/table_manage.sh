@@ -153,6 +153,7 @@ create_table() {
     return 0
 }
 
+
 list_tables() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
     local array_name="${2:-}"
@@ -162,7 +163,7 @@ list_tables() {
         return 1
     fi
 
-    local -a tables=()
+    local -a found_tables=()
     local f base t seen=0 i=0
 
     for f in "$db_path"/*.meta "$db_path"/*.data; do
@@ -174,7 +175,7 @@ list_tables() {
 
         seen=0
 
-        for t in "${tables[@]}"; do
+        for t in "${found_tables[@]}"; do
             if [[ "$(to_lower "$t")" == "$(to_lower "$base")" ]]; then
                 seen=1
                 break
@@ -182,16 +183,17 @@ list_tables() {
         done
 
         if [[ "$seen" -eq 0 ]]; then
-            tables+=("$base")
+            found_tables+=("$base")
         fi
     done
 
     if [[ -n "$array_name" ]]; then
         local -n tables_ref="$array_name"
-        tables_ref=("${tables[@]}")
+        tables_ref=("${found_tables[@]}")
+        return 0
     fi
 
-    if [[ "${#tables[@]}" -eq 0 ]]; then
+    if [[ "${#found_tables[@]}" -eq 0 ]]; then
         echo "Info: no tables found in this database."
         return 0
     fi
@@ -200,7 +202,7 @@ list_tables() {
     echo "========== AVAILABLE TABLES =========="
     echo
 
-    for t in "${tables[@]}"; do
+    for t in "${found_tables[@]}"; do
         i=$((i + 1))
         printf "%d. %s\n" "$i" "$t"
     done
@@ -208,6 +210,7 @@ list_tables() {
     echo
     return 0
 }
+
 drop_table() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
     local preset_table="${2:-}"
