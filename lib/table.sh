@@ -89,7 +89,24 @@ select_table_from_db() {
     if [[ "${#table_list[@]}" -eq 0 ]]; then
         return 1
     fi
+    
+    if [[ -z "$preset_table" ]]; then
+        echo
+        echo "========== AVAILABLE TABLES =========="
+        echo
 
+        local i=0
+        local table=""
+
+        for table in "${table_list[@]}"; do
+            i=$((i + 1))
+            printf "%d. %s\n" "$i" "$table"
+        done
+
+        echo
+    fi
+    echo "======================================="
+    
     if [[ -n "$preset_table" ]]; then
         if ! real_name=$(find_table "$db_path" "$preset_table"); then
             echo "Error: table '$preset_table' does not exist."

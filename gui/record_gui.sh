@@ -188,7 +188,7 @@ gui_insert_record() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [ "${#tables[@]}" -eq 0 ]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"
@@ -273,7 +273,7 @@ gui_delete_records() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [ "${#tables[@]}" -eq 0 ]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"
@@ -544,7 +544,7 @@ gui_update_records() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [ "${#tables[@]}" -eq 0 ]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"

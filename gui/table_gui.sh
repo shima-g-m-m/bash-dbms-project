@@ -4,14 +4,32 @@
 #
 # Zenity GUI operations for tables management.
 
-_gui_table_list_names() {
-    local db_path="$1"
-    local meta_file=""
+gui_list_tables() {
+    local title="Available Tables"
+    local db_path="${CURRENT_DB_PATH:-}"
+    local -a tables=()
 
-    for meta_file in "$db_path"/*.meta; do
-        [ -e "$meta_file" ] || continue
-        basename "$meta_file" .meta
-    done
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        gui_warning "No active database connection found." "$title"
+        return 1
+    fi
+
+    list_tables "$db_path" tables
+
+    if [[ "${#tables[@]}" -eq 0 ]]; then
+        gui_info "No tables found in '$CURRENT_DB'." "$title"
+        return 0
+    fi
+
+    zenity --list \
+        --title="$title" \
+        --width=400 \
+        --height=350 \
+        --text="Tables in database '$CURRENT_DB':" \
+        --column="Table Name" \
+        "${tables[@]}" >/dev/null
+
+    return 0
 }
 
 _gui_join_row_fields() {
@@ -55,7 +73,7 @@ gui_drop_table() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [ "${#tables[@]}" -eq 0 ]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"
@@ -104,7 +122,7 @@ gui_truncate_table() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [ "${#tables[@]}" -eq 0 ]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"
@@ -157,7 +175,7 @@ gui_view_table() {
         return 1
     fi
 
-    mapfile -t tables < <(_gui_table_list_names "$db_path")
+    list_tables "$db_path" tables
 
     if [[ ${#tables[@]} -eq 0 ]]; then
         gui_info "No tables found in '$CURRENT_DB'." "$title"
@@ -229,10 +247,10 @@ gui_table_menu() {
                 gui_create_table
                 ;;
             2)
-                gui_list_table
+                gui_list_tables
                 ;;
             3)
-                gui_drop_records
+                gui_drop_table
                 ;;
             4)
                 gui_insert_record
