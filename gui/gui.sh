@@ -1,21 +1,33 @@
-
 #!/bin/bash
 
 #-------gui.sh----------
 #
 # Zenity GUI for the Bash DBMS.
-# For now only the main menu exists. The database operations show a
-# temporary message and will be implemented in separate tasks.
+# Main Menu with persistent connected database state.
 
-# Shows the main menu until the user chooses Exit or closes the window.
+GUI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "$GUI_DIR/common.sh" ]; then
+    source "$GUI_DIR/common.sh"
+fi
+
+if [ -f "$GUI_DIR/database_gui.sh" ]; then
+    source "$GUI_DIR/database_gui.sh"
+fi
+
+if [ -f "$GUI_DIR/table_gui.sh" ]; then
+    source "$GUI_DIR/table_gui.sh"
+fi
+
 run_gui() {
     local choice=""
     local status=0
+    local connected_db=""
     local menu_text=""
 
-    menu_text=$'<span size="x-large" weight="bold">Database Management System</span>\n<small>MAIN MENU</small>\n\n<small>CONNECTED DATABASE: None</small>'
-
     while true; do
+        connected_db="${CURRENT_DB:-None}"
+        menu_text=$'<span size="x-large" weight="bold">Database Management System</span>\n<small>MAIN MENU</small>\n\n<small>CONNECTED DATABASE: '"${connected_db}"$'</small>'
 
         choice=$(zenity --list \
             --title="Bash DBMS" \
@@ -37,42 +49,30 @@ run_gui() {
             echo "GUI closed."
             return 0
         elif [ "$status" -ne 0 ]; then
-            echo "GUI error (Zenity status: $status)."
+            echo "Error: GUI stopped unexpectedly (Zenity status: $status)."
             return 1
         fi
 
         case "$choice" in
             1)
-                zenity --info \
-                    --title="Bash DBMS" \
-                    --text="List Databases is not implemented yet."
+                gui_list_databases
                 ;;
             2)
-                zenity --info \
-                    --title="Bash DBMS" \
-                    --text="Create Database is not implemented yet."
+                gui_create_database
                 ;;
             3)
-                zenity --info \
-                    --title="Bash DBMS" \
-                    --text="Drop Database is not implemented yet."
+                gui_drop_database
                 ;;
             4)
-                zenity --info \
-                    --title="Bash DBMS" \
-                    --text="Connect Database is not implemented yet."
+                gui_connect_database
                 ;;
             5)
                 echo "Bye"
                 return 0
                 ;;
             *)
-                zenity --warning \
-                    --title="Bash DBMS" \
-                    --text="Please select an operation."
+                gui_warning "Please select an operation."
                 ;;
         esac
-
     done
 }
-

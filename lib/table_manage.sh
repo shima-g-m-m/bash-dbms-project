@@ -210,6 +210,7 @@ list_tables() {
 }
 drop_table() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
+    local preset_table="${2:-}"
 
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
         echo "Error: valid database path is required."
@@ -218,9 +219,15 @@ drop_table() {
 
     local table_name=""
 
-    if ! select_table_from_db "$db_path" table_name; then
+    if ! select_table_from_db "$db_path" table_name "$preset_table"; then
         echo "Cancelled."
         return 1
+    fi
+
+    if [[ -n "$preset_table" ]]; then
+        rm -f "$db_path/$table_name.meta" "$db_path/$table_name.data"
+        echo "Table '$table_name' dropped successfully."
+        return 0
     fi
 
     local confirm=""

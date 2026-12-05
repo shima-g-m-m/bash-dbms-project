@@ -68,6 +68,7 @@ show_columns() {
 select_table_from_db() {
     local db_path="$1"
     local -n out_table_ref="$2"
+    local preset_table="${3:-}"
 
     local selection=""
     local choice=""
@@ -87,6 +88,15 @@ select_table_from_db() {
 
     if [[ "${#table_list[@]}" -eq 0 ]]; then
         return 1
+    fi
+
+    if [[ -n "$preset_table" ]]; then
+        if ! real_name=$(find_table "$db_path" "$preset_table"); then
+            echo "Error: table '$preset_table' does not exist."
+            return 1
+        fi
+        out_table_ref="$real_name"
+        return 0
     fi
 
     table_count="${#table_list[@]}"
