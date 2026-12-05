@@ -1,8 +1,79 @@
 #!/usr/bin/env bash
 
-#-------update.sh----------
 
 
+_update_join_fields() {
+    local count="$1"
+    shift
+    local -a fields=("$@")
+    local line=""
+    local idx=0
+    for (( idx = 0; idx < count; idx++ )); do
+        if [[ "$idx" -eq 0 ]]; then
+            line="${fields[$idx]:-}"
+        else
+            line+="|${fields[$idx]:-}"
+        fi
+    done
+    printf '%s' "$line"
+}
+
+_update_pick_row() {
+    local out_var="$1"
+    local -n rows_ref="$2"
+    local -n names_ref="$3"
+    local pk_idx="$4"
+    local picked=-1
+
+    if [[ "$pk_idx" -ge 0 ]]; then
+        local pk_col_name="${names_ref[$pk_idx]}"
+        while true; do
+            local target_key=""
+            IFS= read -r -p "Enter $pk_col_name of row to update: " target_key || {
+                echo; echo "Cancelled."; return 1
+            }
+
+            if [[ -z "$target_key" ]]; then
+                echo "Error: $pk_col_name cannot be empty. Please try again."
+                continue
+            fi
+
+            local idx=0
+            for idx in "${!rows_ref[@]}"; do
+                local -a fields=()
+                IFS='|' read -r -a fields <<< "${rows_ref[$idx]}|"
+                if [[ "$(to_lower "${fields[$pk_idx]:-}")" == "$(to_lower "$target_key")" ]]; then
+                    picked="$idx"
+                    break
+                fi
+            done
+
+            if [[ "$picked" -lt 0 ]]; then
+                echo "Error: no record found with $pk_col_name '$target_key'. Please try again."
+                continue
+            fi
+
+            break
+        done
+    else
+        while true; do
+            local row_num=""
+            IFS= read -r -p "Enter row number to update (1-${#rows_ref[@]}): " row_num || {
+                echo; echo "Cancelled."; return 1
+            }
+
+            if [[ ! "$row_num" =~ ^[0-9]+$ ]] || [[ "$row_num" -lt 1 || "$row_num" -gt "${#rows_ref[@]}" ]]; then
+                echo "Error: invalid row number. Please enter a number between 1 and ${#rows_ref[@]}."
+                continue
+            fi
+
+            picked=$((row_num - 1))
+            break
+        done
+    fi
+
+    printf -v "$out_var" '%s' "$picked"
+}
 
 update_record() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
@@ -42,105 +113,66 @@ update_record() {
         return 0
     fi
 
-    display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
-
-    local target_row_idx=-1
-
-    if [[ "$pk_index" -ge 0 ]]; then
-        local pk_col_name="${col_names[$pk_index]}"
-        while true; do
-            local target_key=""
-            IFS= read -r -p "Enter $pk_col_name of row to update: " target_key || {
-                echo; echo "Cancelled."; return 1
-            }
-
-            if [[ -z "$target_key" ]]; then
-                echo "Error: $pk_col_name cannot be empty. Please try again."
-                continue
-            fi
-
-            local idx=0
-            for idx in "${!rows[@]}"; do
-                local -a fields=()
-                IFS='|' read -r -a fields <<< "${rows[$idx]}|"
-                if [[ "$(to_lower "${fields[$pk_index]:-}")" == "$(to_lower "$target_key")" ]]; then
-                    target_row_idx="$idx"
-                    break
-                fi
-            done
-
-            if [[ "$target_row_idx" -lt 0 ]]; then
-                echo "Error: no record found with $pk_col_name '$target_key'. Please try again."
-                continue
-            fi
-
-            break
-        done
-    else
-        while true; do
-            local row_num=""
-            IFS= read -r -p "Enter row number to update (1-${#rows[@]}): " row_num || {
-                echo; echo "Cancelled."; return 1
-            }
-
-            if [[ ! "$row_num" =~ ^[0-9]+$ ]] || [[ "$row_num" -lt 1 || "$row_num" -gt "${#rows[@]}" ]]; then
-                echo "Error: invalid row number. Please enter a number between 1 and ${#rows[@]}."
-                continue
-            fi
-
-            target_row_idx=$((row_num - 1))
-            break
-        done
-    fi
-
-    local -a current_fields=()
-    IFS='|' read -r -a current_fields <<< "${rows[$target_row_idx]}|"
-    local -a updated_fields=("${current_fields[@]:0:$column_count}")
     local any_changed=0
+    local done_opt=$((column_count + 1))
+    local cancel_opt=$((column_count + 2))
 
     while true; do
         echo
-        echo "========== SELECTED ROW ($table_name) =========="
-        local c_idx=0
-        for (( c_idx = 0; c_idx < column_count; c_idx++ )); do
-            local pk_tag=""
-            [[ "${col_pk[$c_idx]}" == "true" ]] && pk_tag=" [PK]"
-            printf "%d) %s (%s)%s = %s\n" \
-                "$((c_idx + 1))" \
-                "${col_names[$c_idx]}" \
-                "${col_types[$c_idx]}" \
-                "$pk_tag" \
-                "${updated_fields[$c_idx]:-}"
-        done
-        local done_opt=$((column_count + 1))
-        local cancel_opt=$((column_count + 2))
-        printf "%d) Save and finish\n" "$done_opt"
-        printf "%d) Cancel without saving\n" "$cancel_opt"
-        echo
+        display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
+
+        local target_row_idx=-1
+        _update_pick_row target_row_idx rows col_names "$pk_index" || return 1
+
+        local -a current_fields=()
+        IFS='|' read -r -a current_fields <<< "${rows[$target_row_idx]}|"
+        local -a updated_fields=("${current_fields[@]:0:$column_count}")
 
         local col_choice=""
-        IFS= read -r -p "Choose column number to update: " col_choice || {
-            echo; echo "Cancelled."; return 1
-        }
+        while true; do
+            echo
+            echo "========== SELECTED ROW ($table_name) =========="
+            local c_idx=0
+            for (( c_idx = 0; c_idx < column_count; c_idx++ )); do
+                local pk_tag=""
+                [[ "${col_pk[$c_idx]}" == "true" ]] && pk_tag=" [PK]"
+                printf "%d) %s (%s)%s = %s\n" \
+                    "$((c_idx + 1))" \
+                    "${col_names[$c_idx]}" \
+                    "${col_types[$c_idx]}" \
+                    "$pk_tag" \
+                    "${updated_fields[$c_idx]:-}"
+            done
+            printf "%d) Save and finish\n" "$done_opt"
+            printf "%d) Cancel without saving\n" "$cancel_opt"
+            echo
 
-        if [[ ! "$col_choice" =~ ^[0-9]+$ ]]; then
-            echo "Error: please enter a valid number."
-            continue
-        fi
+            col_choice=""
+            IFS= read -r -p "Choose column number to update: " col_choice || {
+                echo; echo "Cancelled."; return 1
+            }
 
-        if [[ "$col_choice" -eq "$done_opt" ]]; then
+            if [[ ! "$col_choice" =~ ^[0-9]+$ ]]; then
+                echo "Error: please enter a valid number."
+                continue
+            fi
+
+            if [[ "$col_choice" -eq "$done_opt" ]]; then
+                break 2
+            fi
+
+            if [[ "$col_choice" -eq "$cancel_opt" ]]; then
+                echo "Update cancelled. No changes were saved."
+                return 0
+            fi
+
+            if [[ "$col_choice" -lt 1 || "$col_choice" -gt "$column_count" ]]; then
+                echo "Error: invalid column selection."
+                continue
+            fi
+
             break
-        fi
-
-        if [[ "$col_choice" -eq "$cancel_opt" ]]; then
-            echo "Update cancelled. No changes were saved."
-            return 0
-        fi
-
-        if [[ "$col_choice" -lt 1 || "$col_choice" -gt "$column_count" ]]; then
-            echo "Error: invalid column selection."
-            continue
-        fi
+        done
 
         local chosen_idx=$((col_choice - 1))
         local col_name="${col_names[$chosen_idx]}"
@@ -219,6 +251,7 @@ update_record() {
             fi
 
             updated_fields[$chosen_idx]="$escaped_value"
+            rows[$target_row_idx]="$(_update_join_fields "$column_count" "${updated_fields[@]}")"
             any_changed=1
             echo
             echo "Column '$col_name' updated successfully."
@@ -250,17 +283,6 @@ update_record() {
         echo "No changes were made."
         return 0
     fi
-
-    local new_line=""
-    local f_idx=0
-    for (( f_idx = 0; f_idx < column_count; f_idx++ )); do
-        if [[ "$f_idx" -eq 0 ]]; then
-            new_line="${updated_fields[$f_idx]:-}"
-        else
-            new_line+="|${updated_fields[$f_idx]:-}"
-        fi
-    done
-    rows[$target_row_idx]="$new_line"
 
     write_table_rows "$db_path" "$table_name" "$data_file" "${rows[@]}" || return 1
 
