@@ -305,6 +305,7 @@ table_menu() {
         echo "5) Select From Table"
         echo "6) Update Table"
         echo "7) Delete From Table"
+        echo "8) Truncate Table"
         echo "0) Back to Main Menu"
         IFS= read -r -p "Choose: " choice || { echo; break; }
 
@@ -356,6 +357,13 @@ table_menu() {
                     delete_from_table "$CURRENT_DB_PATH"
                 else
                     echo "[TODO] delete_from_table not implemented yet."
+                fi
+                ;;
+            8)
+                if declare -F truncate_table >/dev/null 2>&1; then
+                    truncate_table "$CURRENT_DB_PATH"
+                else
+                    echo "[TODO] truncate_table not implemented yet."
                 fi
                 ;;
             0)

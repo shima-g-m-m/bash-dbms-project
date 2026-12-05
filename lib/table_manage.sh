@@ -48,6 +48,7 @@ create_table() {
         IFS= read -r -p "Table name: " table_name || { echo; echo "Cancelled."; return 1; }
 
         valid_name "$table_name" || continue
+        table_name=$(to_lower "$table_name")
 
         if find_table "$db_path" "$table_name" > /dev/null; then
             echo "Error: table '$table_name' already exists."
@@ -75,6 +76,7 @@ create_table() {
             IFS= read -r -p "Column $i name: " col_name || { echo; echo "Cancelled."; return 1; }
 
             valid_name "$col_name" || continue
+            col_name=$(to_lower "$col_name")
 
             local dup=0
             local col_lower
@@ -233,6 +235,49 @@ drop_table() {
             rm -f "$db_path/$table_name.meta" "$db_path/$table_name.data"
 
             echo "Table '$table_name' dropped successfully."
+            return 0
+            ;;
+
+        *)
+            echo "Cancelled."
+            return 1
+            ;;
+    esac
+}
+
+truncate_table() {
+    local db_path="${1:-${CURRENT_DB_PATH:-}}"
+
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        echo "Error: valid database path is required."
+        return 1
+    fi
+
+    local table_name=""
+
+    if ! select_table_from_db "$db_path" table_name; then
+        echo "Cancelled."
+        return 1
+    fi
+
+    local confirm=""
+    IFS= read -r -p "Are you sure you want to truncate '$table_name'? (y/N): " confirm || {
+        echo
+        echo "Cancelled."
+        return 1
+    }
+
+    case "$(to_lower "$confirm")" in
+        y|yes)
+            local data_file="$db_path/$table_name.data"
+
+            if [[ ! -s "$data_file" ]]; then
+                echo "Note: '$table_name' has no rows (it may already be empty or previously truncated), but you can still truncate it again."
+            fi
+
+            : > "$data_file"
+
+            echo "Table '$table_name' truncated successfully."
             return 0
             ;;
 

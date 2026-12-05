@@ -14,6 +14,8 @@ create_database() {
             continue
         fi
 
+        db_name=$(to_lower "$db_name")
+
         if [[ -d "$DB_ROOT/$db_name" ]]; then
             echo "Error: database '$db_name' already exists."
             continue
