@@ -4,6 +4,12 @@
 #
 # Zenity GUI operations for records management.
 
+_gui_trim_ws() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
 
 # Zenity reads message text as markup, so & < > must be escaped.
 _gui_escape_markup() {
@@ -601,221 +607,248 @@ gui_update_records() {
         return 0
     fi
 
-    if ! _gui_display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"; then
-        gui_info "Operation cancelled." "$title"
-        return 0
-    fi
+    while true; do
+        if ! _gui_display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"; then
+            gui_info "Operation cancelled." "$title"
+            return 0
+        fi
 
-    local has_pk=0
-    if [ "$pk_index" -ge 0 ] && [ "${col_pk[$pk_index]:-false}" = "true" ]; then
-        has_pk=1
-    fi
-
-    local target_row_idx=-1
-
-    if [ "$has_pk" -eq 1 ]; then
-        local pk_col_name="${col_names[$pk_index]}"
+        local -a matched_indices=()
         while true; do
-            local target_key=""
-            if ! target_key=$(gui_input "Enter $pk_col_name of row to update:" "$title"); then
+            local -a cond_choices=()
+            local c_i=0
+            for (( c_i = 0; c_i < column_count; c_i++ )); do
+                cond_choices+=("$c_i" "${col_names[$c_i]} (${col_types[$c_i]})")
+            done
+
+            local cond_idx=""
+            cond_idx=$(zenity --list \
+                --title="$title" \
+                --width=460 \
+                --height=320 \
+                --text="Select column for condition in '$table_name':" \
+                --column="Index" \
+                --column="Column" \
+                --print-column=1 \
+                "${cond_choices[@]}")
+
+            if [ "$?" -ne 0 ] || [ -z "$cond_idx" ]; then
                 return 1
             fi
 
-            if [ -z "$target_key" ]; then
-                gui_error "$pk_col_name cannot be empty." "$title"
-                continue
+            local cond_col_name="${col_names[$cond_idx]}"
+            local cond_val=""
+            if ! cond_val=$(gui_input "Enter value for $cond_col_name:" "$title"); then
+                return 1
             fi
 
-            local key_lower=""
-            key_lower=$(to_lower "$target_key")
-            if [ "$key_lower" = "null" ] || [ "$key_lower" = '\n' ]; then
-                gui_error "Primary Key cannot be NULL." "$title"
-                continue
-            fi
+            local target_norm=""
+            target_norm=$(to_lower "$(_gui_trim_ws "$cond_val")")
+            matched_indices=()
 
-            local r_idx=0
-            for r_idx in "${!rows[@]}"; do
-                local -a r_fields=()
-                IFS='|' read -r -a r_fields <<< "${rows[$r_idx]}|"
-                local cell_val="${r_fields[$pk_index]:-}"
-                if [ "$cell_val" != '\N' ] && [ "$(to_lower "$cell_val")" = "$key_lower" ]; then
-                    target_row_idx="$r_idx"
-                    break
+            local idx=0
+            for idx in "${!rows[@]}"; do
+                local -a fields=()
+                IFS='|' read -r -a fields <<< "${rows[$idx]}|"
+                local cell_norm=""
+                cell_norm=$(to_lower "$(_gui_trim_ws "${fields[$cond_idx]:-}")")
+                if [ "$cell_norm" = "$target_norm" ]; then
+                    matched_indices+=("$idx")
                 fi
             done
 
-            if [ "$target_row_idx" -ge 0 ]; then
-                break
+            if [ "${#matched_indices[@]}" -eq 0 ]; then
+                gui_error "No record found where $cond_col_name = '$cond_val'." "$title"
+                continue
             fi
 
-            gui_error "No row found with $pk_col_name = '$target_key'." "$title"
-        done
-    else
-        local -a row_choices=()
-        local r_idx=0
-        for r_idx in "${!rows[@]}"; do
-            row_choices+=("$r_idx" "${rows[$r_idx]}")
-        done
-
-        target_row_idx=$(zenity --list \
-            --title="$title" \
-            --width=480 \
-            --height=340 \
-            --text="Select a row to update in '$table_name':" \
-            --column="Index" \
-            --column="Record" \
-            --print-column=1 \
-            "${row_choices[@]}")
-
-        if [ "$?" -ne 0 ] || [ -z "$target_row_idx" ]; then
-            return 1
-        fi
-    fi
-
-    local -a current_fields=()
-    IFS='|' read -r -a current_fields <<< "${rows[$target_row_idx]}|"
-    local -a updated_fields=("${current_fields[@]:0:$column_count}")
-    local any_changed=0
-
-    while true; do
-        local -a col_choices=()
-        local c_idx=0
-        for (( c_idx = 0; c_idx < column_count; c_idx++ )); do
-            local pk_tag=""
-            if [ "${col_pk[$c_idx]:-false}" = "true" ]; then
-                pk_tag=" [PK]"
-            fi
-            col_choices+=("$c_idx" "${col_names[$c_idx]} (${col_types[$c_idx]})$pk_tag = ${updated_fields[$c_idx]:-}")
-        done
-
-        local chosen_idx=""
-        chosen_idx=$(zenity --list \
-            --title="$title" \
-            --width=500 \
-            --height=340 \
-            --text="Choose column to update in '$table_name':" \
-            --column="Index" \
-            --column="Column (Current Value)" \
-            --print-column=1 \
-            "${col_choices[@]}")
-
-        if [ "$?" -ne 0 ] || [ -z "$chosen_idx" ]; then
-            if [ "$any_changed" -eq 0 ]; then
-                return 1
-            fi
             break
-        fi
+        done
 
-        local col_name="${col_names[$chosen_idx]}"
-        local col_type="${col_types[$chosen_idx]}"
-        local is_pk="${col_pk[$chosen_idx]:-false}"
-        local old_val="${updated_fields[$chosen_idx]:-}"
-        local base_type=""
-        base_type=$(to_lower "${col_type%%(*}")
+        local matched_count="${#matched_indices[@]}"
+        local first_idx="${matched_indices[0]}"
+        local -a current_fields=()
+        IFS='|' read -r -a current_fields <<< "${rows[$first_idx]}|"
+        local -a updated_fields=("${current_fields[@]:0:$column_count}")
+        local -a pending_col_indices=()
+        local -a pending_col_values=()
+        local any_changed=0
 
         while true; do
-            local raw_input=""
-            if ! raw_input=$(gui_input "New value for $col_name ($col_type) [current: $old_val]:" "$title"); then
+            local -a col_choices=()
+            local c_idx=0
+            for (( c_idx = 0; c_idx < column_count; c_idx++ )); do
+                local pk_tag=""
+                if [ "${col_pk[$c_idx]:-false}" = "true" ]; then
+                    pk_tag=" [PK]"
+                fi
+                if [ "$matched_count" -eq 1 ]; then
+                    col_choices+=("$c_idx" "${col_names[$c_idx]} (${col_types[$c_idx]})$pk_tag = ${updated_fields[$c_idx]:-}")
+                else
+                    col_choices+=("$c_idx" "${col_names[$c_idx]} (${col_types[$c_idx]})$pk_tag ($matched_count rows)")
+                fi
+            done
+
+            local chosen_idx=""
+            chosen_idx=$(zenity --list \
+                --title="$title" \
+                --width=520 \
+                --height=360 \
+                --text="Matched $matched_count row(s). Choose column to update in '$table_name':" \
+                --column="Index" \
+                --column="Column (Current Value)" \
+                --print-column=1 \
+                "${col_choices[@]}")
+
+            if [ "$?" -ne 0 ] || [ -z "$chosen_idx" ]; then
                 if [ "$any_changed" -eq 0 ]; then
                     return 1
                 fi
-                break 2
+                break
             fi
 
-            if [ -z "$raw_input" ]; then
-                gui_error "Value cannot be empty (type NULL for no value)." "$title"
-                continue
-            fi
+            local col_name="${col_names[$chosen_idx]}"
+            local col_type="${col_types[$chosen_idx]}"
+            local is_pk="${col_pk[$chosen_idx]:-false}"
+            local old_val="${updated_fields[$chosen_idx]:-}"
+            local base_type=""
+            base_type=$(to_lower "${col_type%%(*}")
 
-            if [[ "$raw_input" == *"|"* ]]; then
-                gui_error "'|' is not allowed." "$title"
-                continue
-            fi
-
-            local escaped_value=""
-            if [ "$(to_lower "$raw_input")" = "null" ]; then
-                if [ "$is_pk" = "true" ]; then
-                    gui_error "Primary key cannot be NULL." "$title"
-                    continue
+            while true; do
+                local raw_input=""
+                local prompt_text=""
+                if [ "$matched_count" -eq 1 ]; then
+                    prompt_text="New value for $col_name ($col_type) [current: $old_val]:"
+                else
+                    prompt_text="New value for $col_name ($col_type) [across $matched_count matching rows]:"
                 fi
-                escaped_value='\N'
-            else
-                local value="$raw_input"
-                if [ "$base_type" = "varchar" ]; then
-                    local len=${#raw_input}
-                    if [ "$len" -ge 2 ] && [[ "$raw_input" == \"*\" ]]; then
-                        value="${raw_input:1:$((len - 2))}"
+
+                if ! raw_input=$(gui_input "$prompt_text" "$title"); then
+                    if [ "$any_changed" -eq 0 ]; then
+                        return 1
                     fi
+                    break 2
                 fi
 
-                if [ "$is_pk" = "true" ] && [ -z "$value" ]; then
-                    gui_error "Primary key value cannot be empty." "$title"
+                if [ -z "$raw_input" ]; then
+                    gui_error "Value cannot be empty (type NULL for no value)." "$title"
                     continue
                 fi
 
-                if declare -F validate_value_by_type >/dev/null 2>&1; then
-                    local code=0
-                    validate_value_by_type "$col_type" "$value"
-                    code=$?
-                    if [ "$code" -ne 0 ]; then
-                        gui_error "$(_gui_validation_msg "$code")" "$title"
+                if [[ "$raw_input" == *"|"* ]]; then
+                    gui_error "'|' is not allowed." "$title"
+                    continue
+                fi
+
+                local escaped_value=""
+                if [ "$(to_lower "$raw_input")" = "null" ]; then
+                    if [ "$is_pk" = "true" ]; then
+                        gui_error "Primary key cannot be NULL." "$title"
                         continue
                     fi
-                fi
-
-                escaped_value="${value//\\/\\\\}"
-
-                if [ "$is_pk" = "true" ] && [ "$(to_lower "$escaped_value")" != "$(to_lower "$old_val")" ]; then
-                    local other_idx=0
-                    local duplicate_found=0
-                    for other_idx in "${!rows[@]}"; do
-                        [ "$other_idx" -eq "$target_row_idx" ] && continue
-                        local -a other_fields=()
-                        IFS='|' read -r -a other_fields <<< "${rows[$other_idx]}|"
-                        if [ "$(to_lower "${other_fields[$chosen_idx]:-}")" = "$(to_lower "$escaped_value")" ]; then
-                            duplicate_found=1
-                            break
+                    escaped_value='\N'
+                else
+                    local value="$raw_input"
+                    if [ "$base_type" = "varchar" ]; then
+                        local len=${#raw_input}
+                        if [ "$len" -ge 2 ] && [[ "$raw_input" == \"*\" ]]; then
+                            value="${raw_input:1:$((len - 2))}"
                         fi
-                    done
-                    if [ "$duplicate_found" -eq 1 ]; then
-                        gui_error "Primary key value '$value' already exists." "$title"
+                    fi
+
+                    if [ "$is_pk" = "true" ] && [ -z "$value" ]; then
+                        gui_error "Primary key value cannot be empty." "$title"
                         continue
                     fi
-                fi
-            fi
 
-            updated_fields[$chosen_idx]="$escaped_value"
-            rows[$target_row_idx]="$(_gui_join_row_fields "$column_count" "${updated_fields[@]}")"
-            any_changed=1
-            break
+                    if declare -F validate_value_by_type >/dev/null 2>&1; then
+                        local code=0
+                        validate_value_by_type "$col_type" "$value"
+                        code=$?
+                        if [ "$code" -ne 0 ]; then
+                            gui_error "$(_gui_validation_msg "$code")" "$title"
+                            continue
+                        fi
+                    fi
+
+                    escaped_value="${value//\\/\\\\}"
+
+                    if [ "$is_pk" = "true" ] && [ "$matched_count" -gt 1 ]; then
+                        gui_error "Cannot assign a single primary key value to multiple matched rows." "$title"
+                        continue
+                    fi
+
+                    if [ "$is_pk" = "true" ] && [ "$(to_lower "$escaped_value")" != "$(to_lower "$old_val")" ]; then
+                        local other_idx=0
+                        local duplicate_found=0
+                        for other_idx in "${!rows[@]}"; do
+                            [ "$other_idx" -eq "$first_idx" ] && continue
+                            local -a other_fields=()
+                            IFS='|' read -r -a other_fields <<< "${rows[$other_idx]}|"
+                            if [ "$(to_lower "${other_fields[$chosen_idx]:-}")" = "$(to_lower "$escaped_value")" ]; then
+                                duplicate_found=1
+                                break
+                            fi
+                        done
+                        if [ "$duplicate_found" -eq 1 ]; then
+                            gui_error "Primary key value '$value' already exists." "$title"
+                            continue
+                        fi
+                    fi
+                fi
+
+                updated_fields[$chosen_idx]="$escaped_value"
+                pending_col_indices+=("$chosen_idx")
+                pending_col_values+=("$escaped_value")
+                any_changed=1
+                break
+            done
+
+            if ! gui_confirm "Update another column in these matching record(s)?" "$title"; then
+                break
+            fi
         done
 
-        if ! gui_confirm "Update another column in this record?" "$title"; then
-            break
+        if [ "$any_changed" -eq 0 ]; then
+            gui_info "No changes were made." "$title"
+            return 0
+        fi
+
+        if ! gui_confirm "Save updates to $matched_count matching row(s) in '$table_name'?" "$title"; then
+            gui_info "Update cancelled." "$title"
+            return 0
+        fi
+
+        if ! declare -F write_table_rows >/dev/null 2>&1; then
+            gui_error "Core row writer is unavailable." "$title"
+            return 1
+        fi
+
+        local m_pos=0
+        for m_pos in "${!matched_indices[@]}"; do
+            local r_idx="${matched_indices[$m_pos]}"
+            local -a row_fields=()
+            IFS='|' read -r -a row_fields <<< "${rows[$r_idx]}|"
+            local -a final_fields=("${row_fields[@]:0:$column_count}")
+
+            local p_i=0
+            for p_i in "${!pending_col_indices[@]}"; do
+                local target_c="${pending_col_indices[$p_i]}"
+                final_fields[$target_c]="${pending_col_values[$p_i]}"
+            done
+
+            rows[$r_idx]="$(_gui_join_row_fields "$column_count" "${final_fields[@]}")"
+        done
+
+        if ! write_table_rows "$db_path" "$table_name" "$data_file" "${rows[@]}"; then
+            gui_error "Failed to update records in '$table_name'." "$title"
+            return 1
+        fi
+
+        gui_info "Updated $matched_count record(s) successfully." "$title"
+
+        if ! gui_confirm "Update another record/condition in '$table_name'?" "$title"; then
+            return 0
         fi
     done
-
-    if [ "$any_changed" -eq 0 ]; then
-        gui_info "No changes were made." "$title"
-        return 0
-    fi
-
-    if ! gui_confirm "Save updated record to '$table_name'?" "$title"; then
-        gui_info "Update cancelled." "$title"
-        return 0
-    fi
-
-    if ! declare -F write_table_rows >/dev/null 2>&1; then
-        gui_error "Core row writer is unavailable." "$title"
-        return 1
-    fi
-
-    if write_table_rows "$db_path" "$table_name" "$data_file" "${rows[@]}"; then
-        gui_info "Record updated successfully." "$title"
-        return 0
-    else
-        gui_error "Failed to update records in '$table_name'." "$title"
-        return 1
-    fi
 }
-

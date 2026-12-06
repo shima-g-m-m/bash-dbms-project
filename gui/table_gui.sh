@@ -184,6 +184,7 @@ gui_list_tables() {
     return 0
 }
 
+
 _gui_join_row_fields() {
     local col_cnt="$1"
     shift
