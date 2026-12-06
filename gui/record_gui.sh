@@ -504,6 +504,7 @@ gui_select_from_table() {
 
     return 0
 }
+
 gui_delete_records() {
     local title="Delete Records"
     local db_path="${CURRENT_DB_PATH:-}"
@@ -544,73 +545,58 @@ gui_delete_records() {
         return 1
     fi
 
-while true; do
+    while true; do
 
-    meta_file="$db_path/$table_name.meta"
-    data_file="$db_path/$table_name.data"
-    col_names=()
-    col_types=()
-    col_pk=()
-    rows=()
-    
-    
-    column_count=0
-    pk_index=-1
+        meta_file="$db_path/$table_name.meta"
+        data_file="$db_path/$table_name.data"
 
-    if [ ! -f "$meta_file" ]; then
-        gui_error "Metadata file for table '$table_name' is missing." "$title"
-        return 1
-    fi
+        col_names=()
+        col_types=()
+        col_pk=()
+        rows=()
+        column_count=0
+        pk_index=-1
 
-    if ! declare -F read_table_metadata >/dev/null 2>&1; then
-        gui_error "Core metadata reader is unavailable." "$title"
-        return 1
-    fi
+        if [ ! -f "$meta_file" ]; then
+            gui_error "Metadata file for table '$table_name' is missing." "$title"
+            return 1
+        fi
 
-    if ! read_table_metadata; then
-        gui_error "Failed to read metadata for table '$table_name'." "$title"
-        return 1
-    fi
+        if ! declare -F read_table_metadata >/dev/null 2>&1; then
+            gui_error "Core metadata reader is unavailable." "$title"
+            return 1
+        fi
 
-    if [ ! -f "$data_file" ] || [ ! -s "$data_file" ]; then
-        gui_info "Table '$table_name' has no records to delete." "$title"
-        return 0
-    fi
+        if ! read_table_metadata; then
+            gui_error "Failed to read metadata for table '$table_name'." "$title"
+            return 1
+        fi
 
-    while IFS= read -r line || [ -n "$line" ]; do
-        [ -z "$line" ] && continue
-        rows+=("$line")
-    done < "$data_file"
+        if [ ! -f "$data_file" ] || [ ! -s "$data_file" ]; then
+            gui_info "Table '$table_name' has no records to delete." "$title"
+            return 0
+        fi
 
-    if [ "${#rows[@]}" -eq 0 ]; then
-        gui_info "Table '$table_name' has no records to delete." "$title"
-        return 0
-    fi
+        while IFS= read -r line || [ -n "$line" ]; do
+            [ -z "$line" ] && continue
+            rows+=("$line")
+        done < "$data_file"
 
-    if ! _gui_display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"; then
-        gui_info "Operation cancelled." "$title"
-        return 0
-    fi
+        if [ "${#rows[@]}" -eq 0 ]; then
+            gui_info "Table '$table_name' has no records to delete." "$title"
+            return 0
+        fi
 
-    local has_pk=0
-    if [ "$pk_index" -ge 0 ] && [ "${col_pk[$pk_index]:-false}" = "true" ]; then
-        has_pk=1
-    fi
+        if ! _gui_display_table "$table_name" "$column_count" \
+            "${col_names[@]}" "${rows[@]}"; then
+            gui_info "Operation cancelled." "$title"
+            return 0
+        fi
 
-    local mode=""
-    if [ "$has_pk" -eq 1 ]; then
-        mode=$(zenity --list \
-            --title="$title" \
-            --width=430 \
-            --height=320 \
-            --text="Choose delete option for '$table_name':" \
-            --column="Option" \
-            --column="Description" \
-            --print-column=1 \
-            "pk" "Delete by Primary Key (${col_names[$pk_index]})" \
-            "col" "Delete by Column = Value" \
-            "all" "Delete All Rows")
-    else
+        # ----- Delete options -----
+
+        local mode=""
+
         mode=$(zenity --list \
             --title="$title" \
             --width=430 \
@@ -621,158 +607,169 @@ while true; do
             --print-column=1 \
             "col" "Delete by Column = Value" \
             "all" "Delete All Rows")
-    fi
 
-    if [ "$?" -ne 0 ] || [ -z "$mode" ]; then
-        return 1
-    fi
+        if [ "$?" -ne 0 ] || [ -z "$mode" ]; then
+            return 1
+        fi
 
-    local -a remaining_rows=()
-    local -a deleted_rows=()
-    local row=""
+        local -a remaining_rows=()
+        local -a deleted_rows=()
+        local row=""
 
-    case "$mode" in
-        pk)
-            local pk_col_name="${col_names[$pk_index]}"
-            local target_pk=""
-            local target_pk_lower=""
-            local pk_lower=""
+        case "$mode" in
 
-            while true; do
-                if ! target_pk=$(gui_input "Enter $pk_col_name of row to delete:" "$title"); then
+            # ----- Delete by Column = Value -----
+            col)
+                local -a col_rows=()
+                local idx=0
+
+                for (( idx = 0; idx < column_count; idx++ )); do
+                    col_rows+=("$idx" "${col_names[$idx]} (${col_types[$idx]})")
+                done
+
+                local target_col_idx=""
+
+                target_col_idx=$(zenity --list \
+                    --title="$title" \
+                    --width=400 \
+                    --height=320 \
+                    --text="Select column for '$table_name':" \
+                    --column="Index" \
+                    --column="Column" \
+                    --print-column=1 \
+                    "${col_rows[@]}")
+
+                if [ "$?" -ne 0 ] || [ -z "$target_col_idx" ]; then
                     return 1
                 fi
 
-                if [ -z "$target_pk" ]; then
-                    gui_error "$pk_col_name cannot be empty." "$title"
-                    continue
-                fi
+                local target_col_name="${col_names[$target_col_idx]}"
+                local raw_val=""
+                local raw_lower=""
+                local target_value=""
+                local match_null=0
 
-                pk_lower=$(to_lower "$target_pk")
-                if [ "$pk_lower" = '\n' ] || [ "$pk_lower" = "null" ]; then
-                    gui_error "Primary Key cannot be NULL." "$title"
-                    continue
-                fi
+                while true; do
+                    if ! raw_val=$(gui_input \
+                        "Enter value for '$target_col_name' (or NULL / \\\\N):" \
+                        "$title"); then
+                        return 1
+                    fi
 
-                break
-            done
-
-            target_pk_lower=$(to_lower "$target_pk")
-            for row in "${rows[@]}"; do
-                local -a fields=()
-                IFS='|' read -r -a fields <<< "$row|"
-                local cell_val="${fields[$pk_index]:-}"
-                if [ "$cell_val" != '\N' ] && [ "$(to_lower "$cell_val")" = "$target_pk_lower" ]; then
-                    deleted_rows+=("$row")
-                else
-                    remaining_rows+=("$row")
-                fi
-            done
-            ;;
-
-        col)
-            local -a col_rows=()
-            local idx=0
-            for (( idx = 0; idx < column_count; idx++ )); do
-                col_rows+=("$idx" "${col_names[$idx]} (${col_types[$idx]})")
-            done
-
-            local target_col_idx=""
-            target_col_idx=$(zenity --list \
-                --title="$title" \
-                --width=400 \
-                --height=320 \
-                --text="Select column for '$table_name':" \
-                --column="Index" \
-                --column="Column" \
-                --print-column=1 \
-                "${col_rows[@]}")
-
-            if [ "$?" -ne 0 ] || [ -z "$target_col_idx" ]; then
-                return 1
-            fi
-
-            local target_col_name="${col_names[$target_col_idx]}"
-            local raw_val=""
-            local match_null=0
-            local raw_lower=""
-
-            while true; do
-                match_null=0
-                if ! raw_val=$(gui_input "Enter value for '$target_col_name' (or NULL / \\\\N):" "$title"); then
-                    return 1
-                fi
-
-                raw_lower=$(to_lower "$raw_val")
-                if [ "$raw_lower" = '\n' ] || [ "$raw_lower" = "null" ]; then
-                    if [ "${col_pk[$target_col_idx]:-false}" = "true" ]; then
-                        gui_error "Primary Key cannot be NULL." "$title"
+                    if [ -z "$raw_val" ]; then
+                        gui_error "Value cannot be empty." "$title"
                         continue
                     fi
-                    match_null=1
-                fi
-                break
-            done
-            for row in "${rows[@]}"; do
-                local -a fields=()
-                IFS='|' read -r -a fields <<< "$row|"
-                local cell_val="${fields[$target_col_idx]:-}"
-                if [ "$match_null" -eq 1 ]; then
-                    if [ -z "$cell_val" ] || [ "$cell_val" = '\N' ]; then
-                        deleted_rows+=("$row")
-                    else
-                        remaining_rows+=("$row")
-                    fi
-                else
-                    if [ "$cell_val" != '\N' ] && [ "$(to_lower "$cell_val")" = "$raw_lower" ]; then
-                        deleted_rows+=("$row")
-                    else
-                        remaining_rows+=("$row")
-                    fi
-                fi
-            done
-            ;;
 
-        all)
-            deleted_rows=("${rows[@]}")
-            remaining_rows=()
-            ;;
+                    raw_lower=$(to_lower "$raw_val")
 
-        *)
-            gui_warning "Invalid delete option." "$title"
+                    if [ "$raw_lower" = '\n' ] || [ "$raw_lower" = "null" ]; then
+                        match_null=1
+                        break
+                    fi
+
+                    target_value="${raw_val//\\/\\\\}"
+                    target_value=$(to_lower "$target_value")
+
+                    break
+                done
+
+                for row in "${rows[@]}"; do
+                    local -a fields=()
+                    IFS='|' read -r -a fields <<< "$row|"
+
+                    local cell_val="${fields[$target_col_idx]:-}"
+
+                    if [ "$match_null" -eq 1 ]; then
+                        if [ -z "$cell_val" ] || [ "$cell_val" = '\N' ]; then
+                            deleted_rows+=("$row")
+                        else
+                            remaining_rows+=("$row")
+                        fi
+                    else
+                        if [ "$cell_val" != '\N' ] && \
+                           [ "$(to_lower "$cell_val")" = "$target_value" ]; then
+                            deleted_rows+=("$row")
+                        else
+                            remaining_rows+=("$row")
+                        fi
+                    fi
+                done
+                ;;
+
+            # ----- Delete All Rows -----
+            all)
+                deleted_rows=("${rows[@]}")
+                remaining_rows=()
+                ;;
+
+            *)
+                gui_warning "Invalid delete option." "$title"
+                return 1
+                ;;
+        esac
+
+        # ----- Check matching records -----
+
+        if [ "${#deleted_rows[@]}" -eq 0 ]; then
+            gui_info "No matching records found to delete in '$table_name'." "$title"
+
+            if gui_confirm "Do you want to try another deletion?" "$title"; then
+                continue
+            else
+                return 0
+            fi
+        fi
+
+        # ----- Preview matching records -----
+
+        if [ "$mode" = "col" ]; then
+            if ! _gui_display_table "$table_name" "$column_count" \
+                "${col_names[@]}" "${deleted_rows[@]}"; then
+                gui_info "Operation cancelled." "$title"
+                return 0
+            fi
+        fi
+
+        # ----- Confirmation -----
+
+        if ! gui_confirm \
+            "Delete ${#deleted_rows[@]} row(s) from '$table_name'?" \
+            "$title"; then
+
+            gui_info "Delete cancelled." "$title"
+            return 0
+        fi
+
+        if ! declare -F write_table_rows >/dev/null 2>&1; then
+            gui_error "Core row writer is unavailable." "$title"
             return 1
-            ;;
-    esac
+        fi
 
-    if [ "${#deleted_rows[@]}" -eq 0 ]; then
-        gui_info "No matching records found to delete in '$table_name'." "$title"
-        return 0
-    fi
+        # ----- Save changes -----
 
-    if ! gui_confirm "Delete ${#deleted_rows[@]} row(s) from '$table_name'?" "$title"; then
-        gui_info "Delete cancelled." "$title"
-        return 0
-    fi
+        if write_table_rows "$db_path" "$table_name" \
+            "$data_file" "${remaining_rows[@]}"; then
 
-    if ! declare -F write_table_rows >/dev/null 2>&1; then
-        gui_error "Core row writer is unavailable." "$title"
-        return 1
-    fi
+            gui_info "Deleted ${#deleted_rows[@]} row(s) from '$table_name'." "$title"
 
-    if write_table_rows "$db_path" "$table_name" "$data_file" "${remaining_rows[@]}"; then
-        gui_info "Deleted ${#deleted_rows[@]} row(s) from '$table_name'." "$title"
-        
-        if gui_confirm "Do you want to delete another record from '$table_name'?" "$title"; then
-            continue
+            if [ "${#remaining_rows[@]}" -eq 0 ]; then
+                gui_info "No records left in '$table_name'." "$title"
+                return 0
+            fi
+
+            if gui_confirm "Do you want to delete another record from '$table_name'?" "$title"; then
+                continue
+            else
+                return 0
+            fi
+
         else
-             return 0
-    fi
+            gui_error "Failed to update records in '$table_name'." "$title"
+            return 1
+        fi
 
-    else
-        gui_error "Failed to update records in '$table_name'." "$title"
-        return 1
-    fi
-done
+    done
 }
 gui_update_records() {
     local title="Update Records"

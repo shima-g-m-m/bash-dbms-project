@@ -42,8 +42,8 @@ run_gui() {
             --print-column=1 \
             1 "List Databases" \
             2 "Create Database" \
-            3 "Drop Database" \
-            4 "Connect Database" \
+            3 "Connect Database" \
+            4 "Drop Database" \
             5 "Exit")
 
         status=$?
@@ -64,10 +64,10 @@ run_gui() {
                 gui_create_database
                 ;;
             3)
-                gui_drop_database
+                gui_connect_database
                 ;;
             4)
-                gui_connect_database
+                gui_drop_database
                 ;;
             5)
                 echo "Bye"

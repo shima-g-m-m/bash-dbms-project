@@ -42,8 +42,10 @@ _delete_preview_rows() {
     echo
 }
 
+
 delete_from_table() {
     local db_path="${1:-${CURRENT_DB_PATH:-}}"
+
     if [[ -z "$db_path" || ! -d "$db_path" ]]; then
         echo "Error: valid database path is required."
         return 1
@@ -61,10 +63,7 @@ delete_from_table() {
     meta_file="$db_path/$table_name.meta"
     data_file="$db_path/$table_name.data"
 
-    if declare -F read_table_metadata >/dev/null 2>&1; then
-        read_table_metadata || return 1
-    else
-        echo "Error: metadata reader is unavailable."
+    if ! read_table_metadata; then
         return 1
     fi
 
@@ -73,251 +72,206 @@ delete_from_table() {
         return 0
     fi
 
-    local opt_pk=0
-    if [[ "$pk_index" -ge 0 ]]; then
-        opt_pk=1
+    local -a rows=()
+    local line=""
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        rows+=("$line")
+    done < "$data_file"
+
+    if [[ "${#rows[@]}" -eq 0 ]]; then
+        echo "Info: table '$table_name' has no records to delete."
+        return 0
     fi
 
+    display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
+
+    echo
+    echo "Delete options:"
+    echo "  1) Delete by Column = Value"
+    echo "  2) Delete All Rows"
+    echo "  0) Cancel"
+
     local mode=""
-    local target_col_idx=-1
-    local target_col_name=""
-    local first_pass=1
 
     while true; do
-        local -a rows=()
-        local line=""
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            [[ -z "$line" ]] && continue
-            rows+=("$line")
-        done < "$data_file"
+        IFS= read -r -p "Choose delete option: " mode || {
+            echo
+            echo "Cancelled."
+            return 1
+        }
 
-        if [[ "${#rows[@]}" -eq 0 ]]; then
-            echo "Info: table '$table_name' has no records left to delete."
-            return 0
+        case "$mode" in
+            0)
+                echo "Cancelled."
+                return 0
+                ;;
+            1|2)
+                break
+                ;;
+            *)
+                echo "Error: enter 0, 1, or 2."
+                ;;
+        esac
+    done
+
+    # ----- Delete All Rows -----
+    if [[ "$mode" -eq 2 ]]; then
+        echo
+        echo "All $table_name records will be deleted."
+
+        local confirm=""
+        IFS= read -r -p "Are you sure? (y/n): " confirm || {
+            echo
+            return 1
+        }
+
+        case "$(to_lower "$confirm")" in
+            y|yes)
+                write_table_rows "$db_path" "$table_name" "$data_file" || return 1
+                echo "All records deleted successfully."
+                return 0
+                ;;
+            *)
+                echo "Delete cancelled."
+                return 0
+                ;;
+        esac
+    fi
+
+    # ----- Select column -----
+    echo
+    echo "Columns:"
+
+    local i=0
+    for (( i = 0; i < column_count; i++ )); do
+        printf "  %d) %s (%s)\n" \
+            "$((i + 1))" "${col_names[$i]}" "${col_types[$i]}"
+    done
+
+    local col_choice=""
+
+    while true; do
+        IFS= read -r -p "Select column number (1-$column_count): " col_choice || {
+            echo
+            return 1
+        }
+
+        if [[ "$col_choice" =~ ^[0-9]+$ ]] &&
+           [[ "$col_choice" -ge 1 && "$col_choice" -le "$column_count" ]]; then
+            break
         fi
 
-        if declare -F display_table >/dev/null 2>&1; then
-            display_table "$table_name" "$column_count" "${col_names[@]}" "${rows[@]}"
+        echo "Error: invalid column number."
+    done
+
+    local target_col_idx=$((col_choice - 1))
+    local target_col_name="${col_names[$target_col_idx]}"
+
+    # ----- Delete matching records -----
+    while true; do
+
+        local raw_val=""
+        IFS= read -r -p "Enter value for $target_col_name (or NULL / \N): " raw_val || {
+            echo
+            return 1
+        }
+
+        if [[ -z "$raw_val" ]]; then
+            echo "Error: value cannot be empty."
+            continue
         fi
 
-        if [[ "$first_pass" -eq 1 ]]; then
-            echo "Delete options:"
-            if [[ "$opt_pk" -eq 1 ]]; then
-                echo "  1) Delete by Primary Key (${col_names[$pk_index]})"
-                echo "  2) Delete by Column = Value"
-                echo "  3) Delete All Rows"
-            else
-                echo "  1) Delete by Column = Value"
-                echo "  2) Delete All Rows"
-            fi
-            echo "  0) Cancel"
+        local raw_lower=""
+        raw_lower=$(to_lower "$raw_val")
 
-            while true; do
-                IFS= read -r -p "Choose delete option: " mode || {
-                    echo; echo "Cancelled."; return 1
-                }
-                if [[ "$opt_pk" -eq 1 ]]; then
-                    case "$mode" in
-                        0) echo "Cancelled."; return 0 ;;
-                        1|2|3) break ;;
-                        *) echo "Error: enter 0, 1, 2, or 3." ;;
-                    esac
-                else
-                    case "$mode" in
-                        0) echo "Cancelled."; return 0 ;;
-                        1|2) break ;;
-                        *) echo "Error: enter 0, 1, or 2." ;;
-                    esac
-                fi
-            done
+        local match_null=0
+        local target_value="$raw_val"
 
-            if [[ ("$opt_pk" -eq 1 && "$mode" -eq 2) || ("$opt_pk" -eq 0 && "$mode" -eq 1) ]]; then
-                echo
-                echo "Columns:"
-                local i=0
-                for (( i = 0; i < column_count; i++ )); do
-                    printf "  %d) %s (%s)\n" "$((i + 1))" "${col_names[$i]}" "${col_types[$i]}"
-                done
-
-                local col_choice=""
-                while true; do
-                    IFS= read -r -p "Select column number (1-$column_count): " col_choice || {
-                        echo; echo "Cancelled."; return 1
-                    }
-                    if [[ "$col_choice" =~ ^[0-9]+$ ]] && [[ "$col_choice" -ge 1 && "$col_choice" -le "$column_count" ]]; then
-                        break
-                    fi
-                    echo "Error: invalid column number."
-                done
-
-                target_col_idx=$((col_choice - 1))
-                target_col_name="${col_names[$target_col_idx]}"
-            fi
-
-            first_pass=0
+        if [[ "$raw_lower" == "null" || "$raw_lower" == '\n' ]]; then
+            match_null=1
+        else
+            # Match the stored representation of backslashes.
+            target_value="${raw_val//\\/\\\\}"
+            target_value=$(to_lower "$target_value")
         fi
 
         local -a remaining_rows=()
         local -a deleted_rows=()
-        local deleted_all=0
-        local no_match_abort=0
 
-        if [[ "$opt_pk" -eq 1 && "$mode" -eq 1 ]]; then
-            local pk_col_name="${col_names[$pk_index]}"
-            while true; do
-                remaining_rows=()
-                deleted_rows=()
+        local r=""
+        for r in "${rows[@]}"; do
+            local -a fields=()
+            IFS='|' read -r -a fields <<< "$r|"
 
-                local target_pk=""
-                while true; do
-                    IFS= read -r -p "Enter $pk_col_name of row to delete: " target_pk || {
-                        echo; echo "Cancelled."; return 1
-                    }
-                    if [[ -z "$target_pk" ]]; then
-                        echo "Error: $pk_col_name cannot be empty."
-                        continue
-                    fi
-                    local pk_lower
-                    pk_lower=$(to_lower "$target_pk")
-                    if [[ "$pk_lower" == '\n' || "$pk_lower" == "null" ]]; then
-                        echo "Error: Primary Key cannot be NULL."
-                        continue
-                    fi
-                    break
-                done
+            local cell_val="${fields[$target_col_idx]:-}"
 
-                local target_pk_lower
-                target_pk_lower=$(to_lower "$target_pk")
-                local r=""
-                for r in "${rows[@]}"; do
-                    local -a fields=()
-                    IFS='|' read -r -a fields <<< "$r|"
-                    local cell_val="${fields[$pk_index]:-}"
-                    if [[ "$cell_val" != '\N' && "$(to_lower "$cell_val")" == "$target_pk_lower" ]]; then
-                        deleted_rows+=("$r")
-                    else
-                        remaining_rows+=("$r")
-                    fi
-                done
-
-                if [[ "${#deleted_rows[@]}" -gt 0 ]]; then
-                    break
+            if [[ "$match_null" -eq 1 ]]; then
+                if [[ -z "$cell_val" || "$cell_val" == '\N' ]]; then
+                    deleted_rows+=("$r")
+                else
+                    remaining_rows+=("$r")
                 fi
-
-                echo "Info: no matching records found to delete."
-                local retry=""
-                IFS= read -r -p "Re-enter $pk_col_name? (y/n): " retry || {
-                    echo
-                    no_match_abort=1
-                    break
-                }
-                case "$retry" in
-                    y|Y|yes|YES) ;;
-                    *)
-                        no_match_abort=1
-                        break
-                        ;;
-                esac
-            done
-
-        elif [[ ("$opt_pk" -eq 1 && "$mode" -eq 2) || ("$opt_pk" -eq 0 && "$mode" -eq 1) ]]; then
-            while true; do
-                remaining_rows=()
-                deleted_rows=()
-
-                local raw_val=""
-                IFS= read -r -p "Enter value for $target_col_name to match (or NULL / \\N): " raw_val || {
-                    echo; echo "Cancelled."; return 1
-                }
-
-                local match_null=0
-                local raw_lower
-                raw_lower=$(to_lower "$raw_val")
-                if [[ "$raw_lower" == '\n' || "$raw_lower" == "null" ]]; then
-                    match_null=1
+            else
+                if [[ "$cell_val" != '\N' ]] &&
+                   [[ "$(to_lower "$cell_val")" == "$target_value" ]]; then
+                    deleted_rows+=("$r")
+                else
+                    remaining_rows+=("$r")
                 fi
+            fi
+        done
 
-                local r=""
-                for r in "${rows[@]}"; do
-                    local -a fields=()
-                    IFS='|' read -r -a fields <<< "$r|"
-                    local cell_val="${fields[$target_col_idx]:-}"
-                    if [[ "$match_null" -eq 1 ]]; then
-                        if [[ -z "$cell_val" || "$cell_val" == '\N' ]]; then
-                            deleted_rows+=("$r")
-                        else
-                            remaining_rows+=("$r")
-                        fi
-                    else
-                        if [[ "$cell_val" != '\N' && "$(to_lower "$cell_val")" == "$raw_lower" ]]; then
-                            deleted_rows+=("$r")
-                        else
-                            remaining_rows+=("$r")
-                        fi
-                    fi
-                done
-
-                if [[ "${#deleted_rows[@]}" -gt 0 ]]; then
-                    break
-                fi
-
-                echo "Info: no matching records found to delete."
-                local retry=""
-                IFS= read -r -p "Re-enter value for $target_col_name? (y/n): " retry || {
-                    echo
-                    no_match_abort=1
-                    break
-                }
-                case "$retry" in
-                    y|Y|yes|YES) ;;
-                    *)
-                        no_match_abort=1
-                        break
-                        ;;
-                esac
-            done
-
-        else
-            deleted_rows=("${rows[@]}")
-            remaining_rows=()
-            deleted_all=1
+        if [[ "${#deleted_rows[@]}" -eq 0 ]]; then
+            echo "Info: no matching records found."
+            continue
         fi
 
-        if [[ "$no_match_abort" -eq 1 || "${#deleted_rows[@]}" -eq 0 ]]; then
-            return 0
-        fi
+        # ----- Preview matching records -----
+        _delete_preview_rows "$table_name" "$column_count" \
+            "${col_names[@]}" "${deleted_rows[@]}"
 
-        _delete_preview_rows "$table_name" "$column_count" "${col_names[@]}" "${deleted_rows[@]}"
-
+        # ----- Confirmation -----
         local confirm=""
-        IFS= read -r -p "Delete ${#deleted_rows[@]} row(s) from '$table_name'? (y/n): " confirm || {
-            echo; echo "Cancelled."; return 1
+        IFS= read -r -p "Delete ${#deleted_rows[@]} row(s)? (y/n): " confirm || {
+            echo
+            return 1
         }
 
-        case "$confirm" in
-            y|Y|yes|YES) ;;
+        case "$(to_lower "$confirm")" in
+            y|yes)
+                write_table_rows "$db_path" "$table_name" \
+                    "$data_file" "${remaining_rows[@]}" || return 1
+
+                echo "Deleted ${#deleted_rows[@]} row(s) successfully."
+
+                rows=("${remaining_rows[@]}")
+                ;;
             *)
                 echo "Delete cancelled."
                 return 0
                 ;;
         esac
 
-        write_table_rows "$db_path" "$table_name" "$data_file" "${remaining_rows[@]}" || return 1
-
-        echo "Deleted ${#deleted_rows[@]} row(s) from '$table_name'."
-
-        if [[ "$deleted_all" -eq 1 || "${#remaining_rows[@]}" -eq 0 ]]; then
+        if [[ "${#rows[@]}" -eq 0 ]]; then
+            echo "No records left in '$table_name'."
             return 0
         fi
 
         local again=""
-        IFS= read -r -p "Delete another row? (y/n): " again || {
+        while true; do
             echo
-            return 0
-        }
-        case "$again" in
-            y|Y|yes|YES) ;;
-            *) return 0 ;;
-        esac
+            IFS= read -r -p "Delete another record using '$target_col_name'? (y/n): " again || {
+                echo
+                return 0
+            }
+
+            case "$(to_lower "$again")" in
+                y|yes) break ;;
+                n|no) return 0 ;;
+                *) echo "Please enter 'y' or 'n'." ;;
+            esac
+        done
     done
 }
