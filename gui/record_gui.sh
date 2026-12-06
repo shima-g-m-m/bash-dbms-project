@@ -528,7 +528,251 @@ while true; do
     fi
 done
 }
+# SELECT (GUI). Only the dialogs are written here. Filtering, NULL handling
+# and backslash decoding are done by _select_collect_rows in lib/select.sh,
+# which reads the local variables declared below (Bash dynamic scope).
+gui_select_from_table() {
+    local title="Select From Table"
+    local db_path="${CURRENT_DB_PATH:-}"
+    local table_name="" meta_file="" data_file=""
+    local column_count=0 pk_index=-1
+    local -a col_names=()
+    local -a col_types=()
+    local -a col_pk=()
+    local -a selected_indexes=()
+    local -a result_cells=()
+    local result_count=0
+    local where_enabled=0 where_index=-1
+    local where_base_type="" where_operator="" where_value=""
 
+    local -a tables=()
+    local -a checklist_rows=()
+    local -a column_rows=()
+    local -a operator_list=()
+    local -a operator_rows=()
+    local -a headers=()
+    local choice="" picked="" col_type="" value=""
+    local i=0 index=0 code=0
+
+    if [ -z "$db_path" ] || [ ! -d "$db_path" ]; then
+        gui_warning "No active database connection found." "$title"
+        return 1
+    fi
+
+    if ! declare -F _select_collect_rows >/dev/null 2>&1; then
+        gui_error "Core SELECT functions are unavailable." "$title"
+        return 1
+    fi
+
+    # ----- Step 1: choose the table -----
+    list_tables "$db_path" tables
+
+    if [ "${#tables[@]}" -eq 0 ]; then
+        gui_info "No tables found in '$CURRENT_DB'." "$title"
+        return 0
+    fi
+
+    table_name=$(zenity --list \
+        --title="$title" \
+        --width=380 \
+        --height=320 \
+        --text="Select a table:" \
+        --column="Table Name" \
+        "${tables[@]}")
+
+    if [ "$?" -ne 0 ] || [ -z "$table_name" ]; then
+        return 1
+    fi
+
+    meta_file="$db_path/$table_name.meta"
+    data_file="$db_path/$table_name.data"
+
+    if ! read_table_metadata >/dev/null; then
+        gui_error "Failed to read metadata for table '$table_name'." "$title"
+        return 1
+    fi
+
+    if [ ! -f "$data_file" ] || [ ! -r "$data_file" ]; then
+        gui_error "Cannot read table data file." "$title"
+        return 1
+    fi
+
+    # ----- Step 2: choose the columns -----
+    choice=$(zenity --list \
+        --title="$title" \
+        --width=380 \
+        --height=300 \
+        --text="Select columns of '$table_name':" \
+        --column="No." \
+        --column="Columns" \
+        --print-column=1 \
+        1 "All Columns (*)" \
+        2 "Specific Columns")
+
+    if [ "$?" -ne 0 ] || [ -z "$choice" ]; then
+        return 1
+    fi
+
+    if [ "$choice" -eq 1 ]; then
+    	for index in $picked; do
+            selected_indexes+=("$((index - 1))")
+        done
+    else
+        i=0
+        while [ "$i" -lt "$column_count" ]; do
+            checklist_rows+=("FALSE" "$((i + 1))" "${col_names[$i]}" "${col_types[$i]}")
+            i=$((i + 1))
+        done
+
+        while true; do
+            picked=$(zenity --list --checklist \
+                --title="$title" \
+                --width=450 \
+                --height=340 \
+                --text="Tick the columns to show:" \
+                --column="Select" \
+                --column="No." \
+                --column="Column" \
+                --column="Type" \
+                --print-column=2 \
+                --separator=" " \
+                "${checklist_rows[@]}")
+
+            if [ "$?" -ne 0 ]; then
+                return 1
+            fi
+
+            if [ -z "$picked" ]; then
+                gui_error "Select at least one column." "$title"
+                continue
+            fi
+            break
+        done
+
+        # Walking the metadata keeps the columns in table order.
+        i=0
+        while [ "$i" -lt "$column_count" ]; do
+            if [[ " $picked " == *" $((i + 1)) "* ]]; then
+                selected_indexes+=("$i")
+            fi
+            i=$((i + 1))
+        done
+    fi
+
+    # ----- Step 3: optional WHERE condition -----
+    choice=$(zenity --list \
+        --title="$title" \
+        --width=380 \
+        --height=280 \
+        --text="Apply a WHERE condition?" \
+        --column="No." \
+        --column="Option" \
+        --print-column=1 \
+        1 "No, show all rows" \
+        2 "Yes, add a WHERE condition")
+
+    if [ "$?" -ne 0 ] || [ -z "$choice" ]; then
+        return 1
+    fi
+
+    if [ "$choice" -eq 2 ]; then
+        i=0
+        while [ "$i" -lt "$column_count" ]; do
+            column_rows+=("$((i + 1))" "${col_names[$i]}" "${col_types[$i]}")
+            i=$((i + 1))
+        done
+
+        choice=$(zenity --list \
+            --title="$title" \
+            --width=420 \
+            --height=320 \
+            --text="Choose the WHERE column:" \
+            --column="No." \
+            --column="Column" \
+            --column="Type" \
+            --print-column=1 \
+            "${column_rows[@]}")
+
+        if [ "$?" -ne 0 ] || [ -z "$choice" ]; then
+            return 1
+        fi
+
+        where_index=$((choice - 1))
+        col_type="${col_types[$where_index]}"
+        where_base_type=$(to_lower "${col_type%%(*}")
+
+        case "$where_base_type" in
+            int)     operator_list=("=" "!=" "<>" ">" ">=" "<" "<=" "IS NULL" "IS NOT NULL") ;;
+            varchar) operator_list=("=" "!=" "<>" "IS NULL" "IS NOT NULL") ;;
+            *)       operator_list=("IS NULL" "IS NOT NULL") ;;
+        esac
+
+        i=0
+        while [ "$i" -lt "${#operator_list[@]}" ]; do
+            operator_rows+=("$((i + 1))" "${operator_list[$i]}")
+            i=$((i + 1))
+        done
+
+        where_operator=$(zenity --list \
+            --title="$title" \
+            --width=380 \
+            --height=320 \
+            --text="Operators for '${col_names[$where_index]}':" \
+            --column="No." \
+            --column="Operator" \
+            --print-column=2 \
+            "${operator_rows[@]}")
+
+        if [ "$?" -ne 0 ] || [ -z "$where_operator" ]; then
+            return 1
+        fi
+
+        # <> means the same as !=
+        if [[ "$where_operator" == "<>" ]]; then
+            where_operator="!="
+        fi
+
+        where_enabled=1
+
+        # IS NULL / IS NOT NULL need no comparison value.
+        if [[ "$where_operator" != "IS NULL" && "$where_operator" != "IS NOT NULL" ]]; then
+            while true; do
+                if ! value=$(gui_input "Enter value to compare:" "$title"); then
+                    return 1
+                fi
+
+                validate_value_by_type "$col_type" "$value"
+                code=$?
+                if [ "$code" -ne 0 ]; then
+                    gui_error "$(_gui_validation_msg "$code")" "$title"
+                    continue
+                fi
+
+                where_value="$value"
+                break
+            done
+        fi
+    fi
+
+    # ----- Step 4: run the shared SELECT logic -----
+    _select_collect_rows
+
+    if [ "$result_count" -eq 0 ]; then
+        gui_info "No records found." "$title"
+        return 0
+    fi
+
+    # ----- Step 5: show the result -----
+    for index in "${selected_indexes[@]}"; do
+        headers+=("${col_names[$index]}")
+    done
+
+    _gui_show_list "Select Result: $table_name" \
+        "Rows returned: $result_count" \
+        "${#selected_indexes[@]}" "${headers[@]}" "${result_cells[@]}"
+
+    return 0
+}
 gui_update_records() {
     local title="Update Records"
     local db_path="${CURRENT_DB_PATH:-}"

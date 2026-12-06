@@ -68,7 +68,31 @@ gui_input() {
     printf '%s' "$val"
     return 0
 }
+# helper to pass build table 
+_gui_show_list() {
+    local title="$1"
+    local text="$2"
+    local column_count="$3"
+    shift 3
 
+    local -a headers=("${@:1:column_count}")
+    local -a cells=("${@:column_count + 1}")
+    local -a zenity_args=()
+    local idx
+
+    for ((idx=0; idx<column_count; idx++)); do
+        zenity_args+=(--column="${headers[$idx]}")
+    done
+
+    zenity --list \
+        --title="$title" \
+        --width=700 \
+        --height=420 \
+        --text="$text" \
+        "${zenity_args[@]}" \
+        "${cells[@]}" >/dev/null 2>&1
+}
+# flatten returned values to show
 _gui_display_table() {
     local table_name="$1"
     local column_count="$2"
@@ -76,13 +100,9 @@ _gui_display_table() {
 
     local -a headers=("${@:1:column_count}")
     local -a table_rows=("${@:column_count + 1}")
-    local -a zenity_args=()
+    local -a cells=()
     local -a fields=()
     local row cell idx
-
-    for ((idx=0; idx<column_count; idx++)); do
-        zenity_args+=(--column="${headers[$idx]}")
-    done
 
     for row in "${table_rows[@]}"; do
         fields=()
@@ -91,14 +111,11 @@ _gui_display_table() {
         for ((idx=0; idx<column_count; idx++)); do
             cell="${fields[$idx]:-}"
             [[ "$cell" == '\N' ]] && cell="NULL"
-            zenity_args+=("$cell")
+            cells+=("$cell")
         done
     done
 
-    zenity --list \
-        --title="Table Preview: $table_name" \
-        --width=700 \
-        --height=420 \
-        --text="Current records in '$table_name': ${#table_rows[@]}" \
-        "${zenity_args[@]}" >/dev/null 2>&1
+    _gui_show_list "Table Preview: $table_name" \
+        "Current records in '$table_name': ${#table_rows[@]}" \
+        "$column_count" "${headers[@]}" "${cells[@]}"
 }
