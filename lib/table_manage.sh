@@ -134,20 +134,13 @@ create_table() {
         echo "Error: '$pk_col' is not one of the defined columns."
     done
 
-    local meta_file="$db_path/$table_name.meta"
-    local data_file="$db_path/$table_name.data"
-    : > "$meta_file"
-    : > "$data_file"
+    local table_error=""
+    if ! validate_table_data "$db_path" "$table_name" "$pk_col" "${col_defs[@]}"; then
+        echo "$table_error"
+        return 1
+    fi
 
-    for def in "${col_defs[@]}"; do
-        local cname="${def%%:*}"
-        local ctype="${def#*:}"
-        local is_pk="false"
-        if [[ -n "$pk_col" && "$cname" == "$pk_col" ]]; then
-            is_pk="true"
-        fi
-        printf "%s:%s:pk=%s\n" "$cname" "$ctype" "$is_pk" >> "$meta_file"
-    done
+    save_table "$db_path" "$table_name" "$pk_col" "${col_defs[@]}" || return 1
 
     echo "Table '$table_name' created successfully."
     return 0

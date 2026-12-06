@@ -193,6 +193,9 @@ validate_datatype() {
         int)
             return 0
             ;;
+        varchar)
+            return 36 # VARCHAR size is missing
+            ;;
     esac
 
     if [[ "$lower" == varchar\(*\) ]]; then
@@ -279,6 +282,7 @@ display_validation_error() {
                 33) echo "Error: unsupported datatype (use int, varchar(N))." ;;
                 34) echo "Error: VARCHAR length must be a positive integer." ;;
                 35) echo "Error: VARCHAR length cannot exceed $MAX_VARCHAR_LENGTH." ;;
+                36) echo "Error: varchar requires a size (e.g. varchar(20))." ;;
                 *)  echo "Error: invalid datatype (code $code)." ;;
             esac
             ;;
