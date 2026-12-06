@@ -186,6 +186,132 @@ select_table_from_db() {
     return 0
 }
 
+validate_table_data() {
+    local db_path="$1"
+    local table_name="$2"
+    local pk_col="$3"
+    shift 3
+
+    local -a col_defs=("$@")
+    local -a seen_cols=()
+    local def="" col_name="" col_type="" earlier="" message=""
+    local position=0 code=0 found_pk=0
+
+    table_error=""
+
+    if [[ -z "$db_path" || ! -d "$db_path" ]]; then
+        table_error="Error: valid database path is required."
+        return 1
+    fi
+
+    if ! message=$(valid_name "$table_name"); then
+        table_error="$message"
+        return 2
+    fi
+
+    if find_table "$db_path" "$table_name" > /dev/null; then
+        table_error="Error: table '$table_name' already exists."
+        return 3
+    fi
+
+    if [ "${#col_defs[@]}" -eq 0 ]; then
+        table_error="Error: a table needs at least one column."
+        return 4
+    fi
+
+    for def in "${col_defs[@]}"; do
+        position=$((position + 1))
+        col_name="${def%%:*}"
+        col_type="${def#*:}"
+
+        if ! message=$(valid_name "$col_name"); then
+            table_error="$message (column $position)"
+            return 5
+        fi
+
+        for earlier in "${seen_cols[@]}"; do
+            if [[ "$(to_lower "$earlier")" == "$(to_lower "$col_name")" ]]; then
+                table_error="Error: duplicate column name '$col_name'."
+                return 6
+            fi
+        done
+
+        validate_datatype "$col_type"
+        code=$?
+        if [ "$code" -ne 0 ]; then
+            message=$(display_validation_error "datatype" "$code")
+            table_error="$message (column '$col_name')"
+            return 7
+        fi
+
+        seen_cols+=("$col_name")
+    done
+
+    if [[ -n "$pk_col" ]]; then
+        for earlier in "${seen_cols[@]}"; do
+            if [[ "$(to_lower "$earlier")" == "$(to_lower "$pk_col")" ]]; then
+                found_pk=1
+                break
+            fi
+        done
+        if [ "$found_pk" -eq 0 ]; then
+            table_error="Error: '$pk_col' is not one of the defined columns."
+            return 8
+        fi
+    fi
+
+    return 0
+}
+
+save_table() {
+    local db_path="$1"
+    local table_name
+    local pk_col
+    table_name=$(to_lower "$2")
+    pk_col=$(to_lower "$3")
+    shift 3
+
+    local -a col_defs=("$@")
+    local meta_file="$db_path/$table_name.meta"
+    local data_file="$db_path/$table_name.data"
+    local def="" col_name="" col_type="" is_pk=""
+    
+    if [[ -e "$meta_file" || -e "$data_file" ]]; then
+    echo "Error: table files already exist."
+    return 1
+    fi
+
+    : 2>/dev/null > "$meta_file" || {
+        rm -f "$meta_file" "$data_file" 2>/dev/null
+        echo "Error: cannot create the table metadata file."
+        return 1
+    }
+
+    : 2>/dev/null > "$data_file" || {
+        rm -f "$meta_file" "$data_file" 2>/dev/null
+        echo "Error: cannot create the table data file."
+        return 1
+    }
+
+    for def in "${col_defs[@]}"; do
+        col_name=$(to_lower "${def%%:*}")
+        col_type=$(to_lower "${def#*:}")
+        is_pk="false"
+        if [[ -n "$pk_col" && "$col_name" == "$pk_col" ]]; then
+            is_pk="true"
+        fi
+
+        printf "%s:%s:pk=%s\n" "$col_name" "$col_type" "$is_pk" 2>/dev/null >> "$meta_file" || {
+            rm -f "$meta_file" "$data_file" 2>/dev/null
+            echo "Error: failed to write the table metadata."
+            return 1
+        }
+    done
+
+    return 0
+}
+
+
 # Displays the table with aligned columns before updating.
 display_table() {
     local table_name="$1"

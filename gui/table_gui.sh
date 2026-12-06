@@ -3,7 +3,159 @@
 #-------table_gui.sh----------
 #
 # Zenity GUI operations for tables management.
+gui_create_table() {
+    local title="Create Table"
+    local db_path="${CURRENT_DB_PATH:-}"
+    local table_name="" col_count="" col_name="" col_type=""
+    local pk_col="" pk_choice="" summary="" message="" table_error=""
+    local def="" existing=""
+    local i=1 code=0 status=0 duplicate=0
+    local -a col_defs=()
 
+    if [ -z "$db_path" ] || [ ! -d "$db_path" ]; then
+        gui_warning "No active database connection found." "$title"
+        return 1
+    fi
+
+    # ----- Table name -----
+    while true; do
+        if ! table_name=$(gui_input "Enter table name:" "$title"); then
+            return 1
+        fi
+
+        if ! message=$(valid_name "$table_name"); then
+            gui_error "$message" "$title"
+            continue
+        fi
+        table_name=$(to_lower "$table_name")
+
+        if find_table "$db_path" "$table_name" > /dev/null; then
+            gui_error "Table '$table_name' already exists." "$title"
+            continue
+        fi
+        break
+    done
+
+    # ----- Number of columns -----
+    while true; do
+        if ! col_count=$(gui_input "Number of columns:" "$title"); then
+            return 1
+        fi
+
+        if [[ "$col_count" =~ ^[1-9][0-9]*$ ]]; then
+            break
+        fi
+        gui_error "Enter a positive integer for column count." "$title"
+    done
+
+    # ----- Columns -----
+    while [ "$i" -le "$col_count" ]; do
+        while true; do
+            if ! col_name=$(gui_input "Column $i name:" "$title"); then
+                return 1
+            fi
+
+            if ! message=$(valid_name "$col_name"); then
+                gui_error "$message" "$title"
+                continue
+            fi
+            col_name=$(to_lower "$col_name")
+
+            duplicate=0
+            for def in "${col_defs[@]}"; do
+                if [[ "${def%%:*}" == "$col_name" ]]; then
+                    duplicate=1
+                    break
+                fi
+            done
+            if [ "$duplicate" -eq 1 ]; then
+                gui_error "Duplicate column name '$col_name'." "$title"
+                continue
+            fi
+            break
+        done
+
+        while true; do
+            if ! col_type=$(gui_input "Column $i type (int, varchar(N)):" "$title"); then
+                return 1
+            fi
+
+            validate_datatype "$col_type"
+            code=$?
+            if [ "$code" -ne 0 ]; then
+                gui_error "$(display_validation_error "datatype" "$code")" "$title"
+                continue
+            fi
+
+            col_type=$(to_lower "$col_type")
+            break
+        done
+
+        col_defs+=("$col_name:$col_type")
+        i=$((i + 1))
+    done
+
+    # ----- Optional primary key -----
+    local -a pk_rows=("(no primary key)")
+    for def in "${col_defs[@]}"; do
+        pk_rows+=("${def%%:*}")
+    done
+
+    while true; do
+        pk_choice=$(zenity --list \
+            --title="$title" \
+            --width=380 \
+            --height=320 \
+            --text="Select the primary key (optional):" \
+            --column="Column" \
+            "${pk_rows[@]}")
+        status=$?
+
+        if [ "$status" -ne 0 ]; then
+            return 1
+        fi
+
+        if [ -z "$pk_choice" ]; then
+            gui_error "Select a column, or '(no primary key)' to skip." "$title"
+            continue
+        fi
+        break
+    done
+
+    if [[ "$pk_choice" != "(no primary key)" ]]; then
+        pk_col="$pk_choice"
+    fi
+
+    # ----- Confirmation -----
+    summary="Table: $table_name"$'\n\n'"Columns:"
+    for def in "${col_defs[@]}"; do
+        summary+=$'\n'"  ${def%%:*}  (${def#*:})"
+    done
+    if [ -n "$pk_col" ]; then
+        summary+=$'\n\n'"Primary key: $pk_col"
+    else
+        summary+=$'\n\n'"Primary key: none"
+    fi
+
+    if ! gui_confirm "$summary" "$title"; then
+        gui_info "Table creation cancelled." "$title"
+        return 0
+    fi
+
+    # ----- Shared validation and saving -----
+    if ! validate_table_data "$db_path" "$table_name" "$pk_col" "${col_defs[@]}"; then
+        gui_error "$table_error" "$title"
+        return 1
+    fi
+
+    if ! message=$(save_table "$db_path" "$table_name" "$pk_col" "${col_defs[@]}"); then
+        gui_error "${message:-Failed to create table '$table_name'.}" "$title"
+        return 1
+    fi
+
+    gui_info "Table '$table_name' created successfully." "$title"
+    return 0
+}
 gui_list_tables() {
     local title="Available Tables"
     local db_path="${CURRENT_DB_PATH:-}"
